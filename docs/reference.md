@@ -151,7 +151,7 @@ datasets and metric types:
 
 | Task | Validator | Metrics | Available datasets / formats |
 |---|---|---|---|
-| `Classify` | `ClassificationValidator` | `ClassificationMetrics` | **`caltech101`**, `cifar10`; class folders (local) |
+| `Classify` | `ClassificationValidator` | `ClassificationMetrics` | **`caltech101`**, `caltech256`, `cifar10`; class folders (local) |
 | `Detect` | `DetectionValidator` | `DetectionMetrics` | **`coco128`**; YOLO YAML/TXT (local) |
 | `Ground` | `GroundingValidator` | `GroundingMetrics` | **`refcocog`** (automatic or local); `refcoco`, `refcoco+` (local) |
 | `Attributes` | `AttributesValidator` | `AttributesMetrics` | **`ovad`** (automatic or local OVAD JSON) |
@@ -203,6 +203,7 @@ Import from `ml_pipes.vlm.validation`. Return type: Hugging Face `Dataset`.
 
 ```text
 load_caltech101(*, split="val", max_samples=None, cache_dir=None)
+load_caltech256(*, split="val", max_samples=None, cache_dir=None)
 load_cifar10(*, split="test", classes=None, max_samples=None, cache_dir=None)
 load_coco128(*, split="val", max_samples=None, cache_dir=None)
 load_refcocog(*, split="val", max_samples=None, cache_dir=None)

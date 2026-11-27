@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from datasets import Dataset
 
 __all__ = [
-    "load_caltech101", "load_cifar10", "load_classification", "load_coco128", "load_yolo",
+    "load_caltech101", "load_caltech256", "load_cifar10", "load_classification", "load_coco128", "load_yolo",
     "load_refcocog", "load_refcoco", "load_ovad", "load_vqav2", "load_coco_captions2017",
 ]
 
@@ -37,6 +37,17 @@ def load_caltech101(*, split: str = "val", max_samples: int | None = None, cache
     from . import default_datasets as defaults
 
     return _build(defaults.Caltech101Builder(source_split=split, max_samples=max_samples, cache_dir=cache_dir))
+
+
+def load_caltech256(*, split: str = "val", max_samples: int | None = None, cache_dir=None) -> Dataset:
+    """Load original Caltech-256 images with all 257 labels, including clutter.
+
+    The project partition reserves 30 images per class for train; val aliases
+    test. Source folder numbers determine label IDs; sample IDs retain paths.
+    """
+    from . import default_datasets as defaults
+
+    return _build(defaults.Caltech256Builder(source_split=split, max_samples=max_samples, cache_dir=cache_dir))
 
 
 def load_cifar10(*, split: str = "test", classes=None, max_samples: int | None = None, cache_dir=None) -> Dataset:

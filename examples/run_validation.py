@@ -96,7 +96,9 @@ def main(argv: list[str] | None = None) -> int:
             options["groups"] = tuple(task_settings["attributes"])
         if automatic:
             print(f"Loading {args.data} split {args.split}...", file=sys.stderr, flush=True)
-            loader = validation.load_cifar10 if args.data == "cifar10" else loaders[args.task]
+            loader = {
+                "caltech256": validation.load_caltech256, "cifar10": validation.load_cifar10,
+            }.get(args.data, loaders[args.task])
             dataset = loader(**options)
         elif args.task == "classify":
             dataset = validation.load_classification(args.data, **options)

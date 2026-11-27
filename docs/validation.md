@@ -64,6 +64,7 @@ The OVAD protocol here adapts independent attribute annotations to categorical
 decisions; it is distinct from official OVAD attribute mAP.
 
 Dataset sources: [Caltech-101 (CC BY 4.0)](https://doi.org/10.22002/D1.20086),
+[Caltech-256 (CC BY 4.0)](https://doi.org/10.22002/D1.20087),
 [CIFAR-10 on HF](https://huggingface.co/datasets/uoft-cs/cifar10),
 [COCO128](https://github.com/ultralytics/assets/releases/download/v0.0.0/coco128.zip),
 [MDETR RefCOCO annotations](https://zenodo.org/records/4729015),
@@ -167,8 +168,19 @@ all 102 source categories, including `background_google`, after sampling.
 The loader uses a deterministic project split: 30 images per class for `train`,
 the remainder for `test`, with `val` aliasing `test`. See the
 [selection protocol](../src/ml_pipes/vlm/validation/default_datasets.py) for
-ordering rules. Other classification sources, including CIFAR-10, are available
-through the [dataset loaders](reference.md#dataset-loaders).
+ordering rules. Other classification sources are available through the
+[dataset loaders](reference.md#dataset-loaders).
+
+Caltech-256 uses the same split policy with all 257 source categories, including
+`clutter`. Labels omit numeric folder prefixes; source IDs retain them. Its
+1.18 GB archive is downloaded in full:
+
+```python
+from ml_pipes.vlm.validation import load_caltech256
+
+dataset = load_caltech256(max_samples=100)
+metrics = task.val(dataset=dataset)
+```
 
 ### Detect: COCO128
 
