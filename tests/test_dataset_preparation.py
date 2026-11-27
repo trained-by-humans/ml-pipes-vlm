@@ -16,7 +16,7 @@ import pytest
 
 from ml_pipes.vlm import Classify, Detect, Ground, ModelResponse
 from ml_pipes.vlm import validation
-from ml_pipes.vlm.validation import ClassificationValidator, load_classification, load_refcocog, load_cifar10, load_coco128
+from ml_pipes.vlm.validation import ClassificationValidator, load_caltech101, load_classification, load_refcocog, load_cifar10, load_coco128
 from ml_pipes.vlm.validation import default_datasets as constants
 
 
@@ -39,6 +39,22 @@ def jpeg(value=0):
     success, pixels = cv2.imencode(".jpg", np.full((60, 120, 3), value, np.uint8))
     assert success
     return pixels.tobytes()
+
+
+def caltech_source(http, monkeypatch):
+    members = {
+        f"101_ObjectCategories/{category}/image_{index:04d}.jpg": jpeg(index)
+        for category, count in (("Faces_easy", 33), ("BACKGROUND_Google", 34), ("accordion", 35))
+        for index in range(count, 0, -1)
+    }
+    members["101_ObjectCategories/accordion/.DS_Store"] = b"not an image"
+    stream = BytesIO()
+    with ZipFile(stream, "w") as archive:
+        archive.writestr("caltech-101/101_ObjectCategories.tar.gz", tar_bytes(members))
+        archive.writestr("caltech-101/Annotations.tar", b"unused annotations")
+    content = stream.getvalue()
+    http[0][constants.CALTECH101_URL] = content
+    monkeypatch.setattr(constants, "CALTECH101_CHECKSUM", "sha256:" + hashlib.sha256(content).hexdigest())
 
 
 def coco_source(http, monkeypatch):
@@ -110,6 +126,46 @@ def test_cifar_passes_requested_split_to_hf(split, cifar):
     assert cifar[0]['split'] == split
 
 
+def test_caltech_partitions_keep_source_ids_background_and_complete_vocabulary(tmp_path, http, monkeypatch):
+    caltech_source(http, monkeypatch)
+    train = load_caltech101(split="train", cache_dir=tmp_path)
+    test = load_caltech101(split="test", cache_dir=tmp_path)
+    val = load_caltech101(cache_dir=tmp_path)
+    assert isinstance(val, hf.Dataset) and isinstance(val[0]["image"], Image.Image)
+    assert len(train) == 90 and len(test) == len(val) == 12
+    assert set(train["sample_id"]).isdisjoint(test["sample_id"])
+    assert val["sample_id"] == test["sample_id"]
+    assert list(val["sample_id"][:4]) == [
+        "accordion/image_0034.jpg", "accordion/image_0012.jpg",
+        "BACKGROUND_Google/image_0011.jpg", "Faces_easy/image_0017.jpg",
+    ]
+    assert list(val["label"][:4]) == [0, 0, 4, 38]
+    assert val.features["label"].names == list(constants.CALTECH101_NAMES)
+    assert len(val.features["label"].names) == 102
+    assert val.info.license == "CC-BY-4.0"
+    assert "10.22002/D1.20086" in val.info.homepage
+    assert "not the TFDS/VTAB split" in val.info.description
+    assert val[0]["image"].size == (120, 60)
+    assert http[1] == [constants.CALTECH101_URL]
+
+
+def test_caltech_limits_are_nested_and_completed_cache_is_reused(tmp_path, http, monkeypatch):
+    caltech_source(http, monkeypatch)
+    small = load_caltech101(max_samples=2, cache_dir=tmp_path)
+    larger = load_caltech101(max_samples=4, cache_dir=tmp_path)
+    assert list(small["sample_id"]) == list(larger["sample_id"][:2])
+    assert small.features == larger.features
+    monkeypatch.setattr(hf.DownloadManager, "download", lambda *args, **kwargs: pytest.fail("Must reuse Arrow cache"))
+    assert load_caltech101(max_samples=2, cache_dir=tmp_path)._fingerprint == small._fingerprint
+
+
+def test_caltech_checksum_is_verified_before_extraction(tmp_path, http):
+    http[0][constants.CALTECH101_URL] = b"wrong archive"
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        load_caltech101(cache_dir=tmp_path)
+    assert not list(tmp_path.rglob("*.arrow"))
+
+
 def test_coco_returns_native_features_and_reuses_completed_arrow(tmp_path, http, monkeypatch):
     coco_source(http, monkeypatch)
     first = load_coco128(max_samples=2, cache_dir=tmp_path)
@@ -155,6 +211,7 @@ def test_refcocog_builder_direct_use_has_source_and_split_defaults(tmp_path, htt
 
 
 @pytest.mark.parametrize("builder, options", [
+    (constants.Caltech101Builder, {"source_split": "unknown"}),
     (constants.COCO128Builder, {"source_split": "test"}),
     (constants.RefCOCOBuilder, {"source_split": "testA"}),
     (constants.RefCOCOBuilder, {"config_name": "refcoco"}),
@@ -217,6 +274,9 @@ def test_invalid_archive_checksum_does_not_publish_arrow_dataset(tmp_path, http)
 
 
 @pytest.mark.parametrize('loader, settings', [
+    (load_caltech101, {'split': 'unknown'}),
+    (load_caltech101, {'max_samples': 0}),
+    (load_caltech101, {'max_samples': True}),
     (load_coco128, {'split': 'test'}),
     (load_refcocog, {'split': '../val'}),
     (load_cifar10, {'max_samples': 0}),
@@ -246,16 +306,20 @@ def test_ground_val_loads_default_hf_dataset_and_reports_evaluated_counts(tmp_pa
     assert metrics.results_dict[score] == 1
 
 
-def test_classification_default_uses_complete_hub_vocabulary(tmp_path, cifar):
-    task = Classify(lambda request: ModelResponse({'labels': ['cat']}), ['feline'])
-    metrics = task.val(max_samples=2, cache_dir=tmp_path, verbose=False)
-    assert metrics.top1 == .5 and metrics.names == tuple(constants.CIFAR_NAMES)
-    assert task.labels == {'feline': ''}
+def test_classification_default_uses_caltech_and_complete_vocabulary(tmp_path, http, monkeypatch):
+    caltech_source(http, monkeypatch)
+    monkeypatch.setattr(validation, 'load_cifar10', lambda **kwargs: pytest.fail('Unexpected CIFAR loading'))
+    task = Classify(lambda request: ModelResponse({'labels': ['accordion']}), ['musical instrument'])
+    metrics = task.val(max_samples=3, cache_dir=tmp_path, verbose=False)
+    assert metrics.top1 == pytest.approx(2 / 3) and metrics.names == constants.CALTECH101_NAMES
+    assert metrics.dataset_metadata['dataset_name'] == 'caltech101'
+    assert task.labels == {'musical instrument': ''}
 
 
-def test_task_val_loads_dataset_before_constructing_validator(tmp_path, cifar, monkeypatch):
+def test_task_val_loads_dataset_before_constructing_validator(tmp_path, http, monkeypatch):
+    caltech_source(http, monkeypatch)
     events = []
-    load = validation.load_cifar10
+    load = validation.load_caltech101
 
     def record_loading(**kwargs):
         events.append('load')
@@ -270,10 +334,27 @@ def test_task_val_loads_dataset_before_constructing_validator(tmp_path, cifar, m
         def setup(self):
             events.append('setup')
 
-    monkeypatch.setattr(validation, 'load_cifar10', record_loading)
-    task = Classify(lambda request: ModelResponse({'labels': ['dog']}))
+    monkeypatch.setattr(validation, 'load_caltech101', record_loading)
+    task = Classify(lambda request: ModelResponse({'labels': ['accordion']}))
     assert task.val(validator=RecordingValidator, max_samples=1, cache_dir=tmp_path, verbose=False).top1 == 1
     assert events == ['load', 'construct', 'setup']
+
+
+@pytest.mark.parametrize('source', [None, 'caltech101', 'cifar10'])
+def test_runner_classification_selects_named_source(tmp_path, http, cifar, monkeypatch, capsys, source):
+    from examples import run_validation
+
+    caltech_source(http, monkeypatch)
+    label = 'dog' if source == 'cifar10' else 'accordion'
+    monkeypatch.setattr(run_validation, 'create_backend', lambda args: lambda request: ModelResponse({'labels': [label]}))
+    args = ['--task', 'classify', '--model', 'test', '--max-samples', '1', '--cache-dir', str(tmp_path)]
+    if source is not None:
+        args += ['--data', source]
+    assert run_validation.main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report['metrics']['accuracy_top1'] == 1
+    assert len(report['per_class']) == (10 if source == 'cifar10' else 102)
+    assert bool(cifar) == (source == 'cifar10')
 
 
 def test_supplied_dataset_skips_default_loading_even_when_setup_fails(tmp_path, http):

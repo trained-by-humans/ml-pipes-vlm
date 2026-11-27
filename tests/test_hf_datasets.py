@@ -182,7 +182,7 @@ def test_validation_rejects_unloaded_sources_and_split_collections(bad_data):
 
 def test_validation_rejects_split_before_loading(monkeypatch):
     from ml_pipes.vlm import validation
-    monkeypatch.setattr(validation, "load_cifar10", lambda **kwargs: pytest.fail("Unexpected loading"))
+    monkeypatch.setattr(validation, "load_caltech101", lambda **kwargs: pytest.fail("Unexpected loading"))
     with pytest.raises(TypeError, match="split"):
         Classify(Backend({"labels": ["cat"]})).val(split="test")
 

@@ -86,6 +86,9 @@ python -m examples.run_validation \
 Use `--task classify`, `--task detect`, `--task ground`, `--task answer`, or `--task describe` for
 the other [built-in validations](../docs/validation.md#available-validations).
 
+`--task classify` defaults to [Caltech-101](../docs/validation.md#classify-caltech-101).
+Add `--data cifar10` to use CIFAR-10.
+
 Classification and detection use labels from the dataset for both named and
 local data. No task configuration is required; optional `--config` settings
 can supply context. Dataset labels override constructor labels and descriptions

@@ -115,7 +115,7 @@ class _Task:
         from . import validation
 
         defaults = {
-            Classify: (validation.load_cifar10, validation.ClassificationValidator),
+            Classify: (validation.load_caltech101, validation.ClassificationValidator),
             Detect: (validation.load_coco128, validation.DetectionValidator),
             Ground: (validation.load_refcocog, validation.GroundingValidator),
             Attributes: (validation.load_ovad, validation.AttributesValidator),
