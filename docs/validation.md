@@ -24,7 +24,7 @@ logic for every data source.
 | Include failed predictions in scoring and report them        | Drop failures or stop on every model error                            | Avoids inflating scores by evaluating only successful calls; aggregate quality includes execution reliability                          |
 | Use task-specific metrics and explicit evaluation scopes     | Report one universal score                                            | Preserves the distinction between classification, detection, localization, and attributes; scores across tasks are not interchangeable |
 | Calculate caption metrics locally with a pinned PTB tokenizer | Unmaintained COCO Python packages; TorchMetrics as a future replacement | Avoids a metric framework dependency while preserving COCO scoring; requires Java, and tokenizer changes affect scores |
-| Target Imagenette for the classification default             | Keep CIFAR-10 as the long-term default                                | Higher-resolution natural images; larger downloads and an unresolved resolution choice                                                 |
+| Use Caltech-101 for classification validation                | CIFAR-10, Imagenette, Caltech-256                                     | Higher-resolution images and broader class coverage than CIFAR-10 |
 
 Dataset loading and validation have separate responsibilities:
 
@@ -44,7 +44,7 @@ weights and generated cache files.
 
 | Task | Default dataset | Dataset scope | Splits | Metrics | Download behavior | Archive size |
 |---|---|---|---|---|---|---|
-| `Classify` | **CIFAR-10** (`cifar10`) | 60,000 images at 32×32; 10 classes; 50,000 train / 10,000 test | train, val, test; **val aliases test** | Top-1 accuracy; per-class precision/recall/F1; confusion matrix | Pinned HF Parquet dataset; select examples after loading | ≈144 MB full dataset |
+| `Classify` | **Caltech-101** (`caltech101`) | **val/test:** 6,084 images, roughly 300×200; 102 labels including background | train, val, test; **val aliases test** | Top-1 accuracy; per-class precision/recall/F1; confusion matrix | Download the full archive; cache selected rows | 137.4 MB |
 | `Detect` | **COCO128** (`coco128`) | 128 images; 941 boxes; 71 represented classes in an 80-class vocabulary | train, val; **same images in both** | Precision/recall/F1 and TP/FP/FN at a selected IoU threshold | HF caches the archive and builds selected rows | 6.98 MB |
 | `Ground`, box | **RefCOCOg UMD** (`refcocog`) | **val:** 1,300 unique images; 4,896 expressions; 80-category reporting vocabulary | train, val, test | Accuracy at IoU ≥0.5 / 0.75 / 0.9; mean IoU | Cache the shared annotation archive; download images referenced by selected expressions | 1.08 GB shared archive; val JSON 2.27 MB; images additional |
 | `Ground`, point | **RefCOCOg UMD** (`refcocog`) | Same expressions and target boxes as box mode | train, val, test | Point-in-box accuracy | Shares box-mode data and cache | Same as box mode |
@@ -56,21 +56,20 @@ weights and generated cache files.
 validator. Local RefCOCO/RefCOCO+ data can reuse grounding validation; see
 [local data](#using-your-own-dataset).
 
-**Interpretation limits:** CIFAR-10 contains small images, and COCO128 is a smoke
-dataset drawn from COCO training data. Neither an ordered subset nor a smoke
-dataset establishes general model performance. RefCOCO-family targets do not
-measure annotated ambiguity, rejection quality, or multiple-target resolution.
+**Interpretation limits:** Small Caltech-101 samples do not support reliable
+per-class estimates. COCO128 is a smoke dataset drawn from COCO training data.
+RefCOCO-family targets do not measure annotated ambiguity, rejection quality,
+or multiple-target resolution.
 The OVAD protocol here adapts independent attribute annotations to categorical
 decisions; it is distinct from official OVAD attribute mAP.
 
-Dataset sources: [CIFAR-10 on HF](https://huggingface.co/datasets/uoft-cs/cifar10),
+Dataset sources: [Caltech-101 (CC BY 4.0)](https://doi.org/10.22002/D1.20086),
+[CIFAR-10 on HF](https://huggingface.co/datasets/uoft-cs/cifar10),
 [COCO128](https://github.com/ultralytics/assets/releases/download/v0.0.0/coco128.zip),
 [MDETR RefCOCO annotations](https://zenodo.org/records/4729015),
 [OVAD](https://lmb.informatik.uni-freiburg.de/resources/datasets/ovad.zip),
 [VQA v2](https://visualqa.org/download.html), and
 [COCO Captions](https://cocodataset.org/#download).
-The classification design target is [Imagenette](https://github.com/fastai/imagenette);
-the available automatic default in the table remains CIFAR-10.
 
 ### Metric definitions and failures
 
@@ -153,19 +152,23 @@ Each call returns fresh metrics and stores them as `task.metrics`.
 For the complete argument contracts, see the
 [API reference](reference.md#task-validation).
 
-### Classify: CIFAR-10
+### Classify: Caltech-101
 
 ```python
 from ml_pipes.vlm import Classify
 
 task = Classify(backend)
-metrics = task.val(
-    max_samples=100,
-)
+metrics = task.val(max_samples=100)
 ```
 
-Dataset labels replace constructor labels for classification
-validation.
+Each sample is one image. Dataset labels replace constructor labels, retaining
+all 102 source categories, including `background_google`, after sampling.
+
+The loader uses a deterministic project split: 30 images per class for `train`,
+the remainder for `test`, with `val` aliasing `test`. See the
+[selection protocol](../src/ml_pipes/vlm/validation/default_datasets.py) for
+ordering rules. Other classification sources, including CIFAR-10, are available
+through the [dataset loaders](reference.md#dataset-loaders).
 
 ### Detect: COCO128
 
@@ -303,38 +306,33 @@ CIDEr's length penalty.
 
 ### Default datasets and downloads
 
-Load a dataset before model execution to inspect or select its samples:
+When `dataset` is omitted, `.val()` downloads and prepares the task's default
+dataset before inference:
+
+```python
+metrics = Ground(backend).val(max_samples=100, cache_dir="./dataset-cache")
+```
+
+Hugging Face caches source downloads and prepared datasets for reuse. Set
+`cache_dir` to choose the cache location, or use
+[Hugging Face's cache settings](https://huggingface.co/docs/datasets/cache).
+`max_samples` limits selected samples, but some sources still require full
+archive downloads; see [download behavior and sizes](#available-validations).
+
+To select a split, inspect samples, or prepare data ahead of inference, call a
+[dataset loader](reference.md#dataset-loaders) and pass its result to `.val()`:
 
 ```python
 from ml_pipes.vlm.validation import load_refcocog
 
-dataset = load_refcocog(max_samples=100, cache_dir="/datasets/vlm-cache")
-print(dataset.features)
+dataset = load_refcocog(split="val", max_samples=100, cache_dir="./dataset-cache")
 metrics = Ground(backend).val(dataset=dataset)
 ```
 
-Built-in loaders return ordinary Hugging Face `Dataset` objects. CIFAR-10 loads
-from a pinned Hub revision; the other benchmarks use HF builders for their
-original sources. Images use HF's default PIL decoding, and categorical
-features retain the complete vocabulary after selection.
-
-CIFAR-10 defaults to `test`; the other loaders default to their evaluation `val`
-data. Choose another split in the loader. `task.val()` and validators accept
-already selected data.
-
-Use a loader's `max_samples` to limit the generated rows and referenced image
-downloads. CIFAR-10 selection happens after HF loads the source dataset. Sample
-limits do not avoid annotation archive downloads; see
-[available validations](#available-validations). `task.val(dataset=dataset,
-max_samples=...)` limits evaluation of the loaded dataset.
-
-HF manages downloads and generated Arrow datasets. Set `cache_dir` for a loader
-or use HF's cache settings (`HF_DATASETS_CACHE`, `HF_HOME`, and `HF_HUB_CACHE`).
-Repeated default loads with the same split and selection reuse the generated
-dataset. Local benchmark annotations are reread on each load so edits take effect.
-
-Use `dataset.save_to_disk(path)` and HF's `load_from_disk(path)` to export and
-reload a selected dataset, including its images and feature vocabulary.
+Providing `dataset=` skips default dataset loading. This works with the loaders'
+Hugging Face `Dataset` objects and with [custom datasets](#using-your-own-dataset)
+that follow the task's sample schema. With loaded data, `.val(max_samples=...)`
+limits evaluation only.
 
 ### Results
 

@@ -149,15 +149,19 @@ task.val(dataset=None, *, validator=None, **kwargs)
 Returns metrics and assigns `task.metrics`. Built-in task validations use these
 datasets and metric types:
 
-| Task | Validator | Metrics | Default dataset |
+| Task | Validator | Metrics | Available datasets / formats |
 |---|---|---|---|
-| `Classify` | `ClassificationValidator` | `ClassificationMetrics` | `cifar10` |
-| `Detect` | `DetectionValidator` | `DetectionMetrics` | `coco128` |
-| `Ground` | `GroundingValidator` | `GroundingMetrics` | `refcocog` |
-| `Attributes` | `AttributesValidator` | `AttributesMetrics` | `ovad` |
-| `Answer` | `AnswerValidator` | `AnswerMetrics` | `vqav2` |
-| `Describe` | `DescribeValidator` | `DescribeMetrics` | `coco_captions2017` |
-| `ClassifyMultiLabel` | Explicit custom validator required | Custom | None |
+| `Classify` | `ClassificationValidator` | `ClassificationMetrics` | **`caltech101`**, `cifar10`; class folders (local) |
+| `Detect` | `DetectionValidator` | `DetectionMetrics` | **`coco128`**; YOLO YAML/TXT (local) |
+| `Ground` | `GroundingValidator` | `GroundingMetrics` | **`refcocog`** (automatic or local); `refcoco`, `refcoco+` (local) |
+| `Attributes` | `AttributesValidator` | `AttributesMetrics` | **`ovad`** (automatic or local OVAD JSON) |
+| `Answer` | `AnswerValidator` | `AnswerMetrics` | **`vqav2`** (automatic or local VQA v2 JSON) |
+| `Describe` | `DescribeValidator` | `DescribeMetrics` | **`coco_captions2017`** (automatic or local COCO captions JSON) |
+| `ClassifyMultiLabel` | Explicit custom validator required | Custom | Custom dataset |
+
+Defaults are **bold**. Use the [dataset loaders](#dataset-loaders) and pass
+loaded data as `dataset=`. Local options require your own files;
+see [supported formats](validation.md#local-benchmark-formats).
 
 Validation arguments:
 
@@ -198,6 +202,7 @@ See [sample schemas](validation.md#sample-schemas) and
 Import from `ml_pipes.vlm.validation`. Return type: Hugging Face `Dataset`.
 
 ```text
+load_caltech101(*, split="val", max_samples=None, cache_dir=None)
 load_cifar10(*, split="test", classes=None, max_samples=None, cache_dir=None)
 load_coco128(*, split="val", max_samples=None, cache_dir=None)
 load_refcocog(*, split="val", max_samples=None, cache_dir=None)
@@ -213,7 +218,8 @@ load_refcoco(annotations, images, *, dataset="refcocog", split="val",
              max_samples=None, cache_dir=None)
 ```
 
-See [dataset loading](validation.md#default-datasets-and-downloads) and
+See [dataset loading](validation.md#default-datasets-and-downloads),
+[Caltech-101 selection](validation.md#classify-caltech-101), and
 [local benchmark formats](validation.md#local-benchmark-formats).
 
 ### Validator classes

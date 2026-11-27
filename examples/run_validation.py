@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
             DescribeMetrics(tokenizer_version=args.tokenizer_version, cache_dir=args.cache_dir).prepare()
         started = perf_counter()
         loaders = {
-            "classify": validation.load_cifar10, "detect": validation.load_coco128,
+            "classify": validation.load_caltech101, "detect": validation.load_coco128,
             "ground": validation.load_refcocog, "attributes": validation.load_ovad,
             "answer": validation.load_vqav2, "describe": validation.load_coco_captions2017,
         }
@@ -96,7 +96,8 @@ def main(argv: list[str] | None = None) -> int:
             options["groups"] = tuple(task_settings["attributes"])
         if automatic:
             print(f"Loading {args.data} split {args.split}...", file=sys.stderr, flush=True)
-            dataset = loaders[args.task](**options)
+            loader = validation.load_cifar10 if args.data == "cifar10" else loaders[args.task]
+            dataset = loader(**options)
         elif args.task == "classify":
             dataset = validation.load_classification(args.data, **options)
         elif args.task == "detect":

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+import hashlib
 import json
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from ._caption import validate_captions
 from ._vqa import validate_targets
 
 __all__ = [
-    "COCO128Builder", "YOLOBuilder", "RefCOCOBuilder", "OVADBuilder",
+    "Caltech101Builder", "COCO128Builder", "YOLOBuilder", "RefCOCOBuilder", "OVADBuilder",
     "VQAv2Builder", "COCOCaptionsBuilder",
 ]
 
@@ -30,6 +31,7 @@ class DatasetInfo:
 
 
 DATASETS = {
+    "caltech101": DatasetInfo("classify", ("train", "val", "test")),
     "cifar10": DatasetInfo("classify", ("train", "val", "test")),
     "coco128": DatasetInfo("detect", ("train", "val")),
     "refcocog": DatasetInfo("ground", ("train", "val", "test")),
@@ -39,7 +41,7 @@ DATASETS = {
 }
 
 DEFAULT_DATASETS = {
-    "classify": "cifar10", "detect": "coco128", "ground": "refcocog",
+    "classify": "caltech101", "detect": "coco128", "ground": "refcocog",
     "attributes": "ovad", "answer": "vqav2", "describe": "coco_captions2017",
 }
 
@@ -93,6 +95,87 @@ class _RowsBuilder(hf.GeneratorBasedBuilder):
 
 
 # Classification sources
+
+CALTECH101_URL = "https://data.caltech.edu/records/mzrjq-6wc02/files/caltech-101.zip"
+CALTECH101_CHECKSUM = "md5:3138e1922a9193bfa496528edbbc45d0"
+
+# Lowercase source folder names in alphabetical order, including background.
+CALTECH101_NAMES = (
+    "accordion", "airplanes", "anchor", "ant", "background_google", "barrel", "bass",
+    "beaver", "binocular", "bonsai", "brain", "brontosaurus", "buddha", "butterfly",
+    "camera", "cannon", "car_side", "ceiling_fan", "cellphone", "chair", "chandelier",
+    "cougar_body", "cougar_face", "crab", "crayfish", "crocodile", "crocodile_head",
+    "cup", "dalmatian", "dollar_bill", "dolphin", "dragonfly", "electric_guitar",
+    "elephant", "emu", "euphonium", "ewer", "faces", "faces_easy", "ferry", "flamingo",
+    "flamingo_head", "garfield", "gerenuk", "gramophone", "grand_piano", "hawksbill",
+    "headphone", "hedgehog", "helicopter", "ibis", "inline_skate", "joshua_tree",
+    "kangaroo", "ketch", "lamp", "laptop", "leopards", "llama", "lobster", "lotus",
+    "mandolin", "mayfly", "menorah", "metronome", "minaret", "motorbikes", "nautilus",
+    "octopus", "okapi", "pagoda", "panda", "pigeon", "pizza", "platypus", "pyramid",
+    "revolver", "rhino", "rooster", "saxophone", "schooner", "scissors", "scorpion",
+    "sea_horse", "snoopy", "soccer_ball", "stapler", "starfish", "stegosaurus",
+    "stop_sign", "strawberry", "sunflower", "tick", "trilobite", "umbrella", "watch",
+    "water_lilly", "wheelchair", "wild_cat", "windsor_chair", "wrench", "yin_yang",
+)
+
+CALTECH101_PROTOCOL = (
+    "Caltech-101, CaltechDATA DOI 10.22002/D1.20086, version 1.0; CC BY 4.0. "
+    "All 102 source categories, including background_google. Project partition v1: "
+    "rank each class by SHA-256 of 'caltech101-v1:split:1234:' + source ID; "
+    "first 30 images per class are train, remainder test; val aliases test. "
+    "Order each split by SHA-256 of 'caltech101-v1:order:1234:' + source ID "
+    "before max_samples. Source IDs are Class/image_NNNN.jpg with original case. "
+    "This partition is not the TFDS/VTAB split. Images retain source resolution."
+)
+
+
+class Caltech101Builder(_RowsBuilder):
+    """Caltech-101 original images with a deterministic held-out partition."""
+
+    DEFAULT_CONFIG_NAME = "caltech101"
+
+    def _info(self):
+        return hf.DatasetInfo(
+            description=CALTECH101_PROTOCOL,
+            homepage="https://doi.org/10.22002/D1.20086",
+            license="CC-BY-4.0",
+            citation=(
+                "Fei-Fei Li, Marco Andreeto, Marc'Aurelio Ranzato, Pietro Perona. "
+                "Caltech 101, version 1.0. CaltechDATA. https://doi.org/10.22002/D1.20086"
+            ),
+        )
+
+    def _split_generators(self, manager):
+        utils._split(self.config.source_split, DATASETS["caltech101"].splits)
+        archive = manager.download(CALTECH101_URL)
+        utils.check_checksum(archive, CALTECH101_CHECKSUM)
+        directory = Path(manager.extract(archive)) / "caltech-101"
+        directory = Path(manager.extract(str(directory / "101_ObjectCategories.tar.gz"))) / "101_ObjectCategories"
+        names = {name: index for index, name in enumerate(CALTECH101_NAMES)}
+        rows = []
+        for category in sorted(directory.iterdir()):
+            if not category.is_dir():
+                continue
+            label = names.get(category.name.lower())
+            if label is None:
+                raise ValueError(f"Unknown Caltech-101 category: {category.name}")
+            images = sorted(category.glob("*.jpg"), key=lambda path: _caltech101_rank(path, "split"))
+            if len(images) <= 30:
+                raise ValueError(f"Caltech-101 category requires more than 30 images: {category.name}")
+            images = images[:30] if self.config.source_split == "train" else images[30:]
+            rows.extend({"image": str(path), "im_file": str(path), "label": label,
+                         "sample_id": f"{category.name}/{path.name}"} for path in images)
+        rows.sort(key=lambda row: _caltech101_rank(Path(row["image"]), "order"))
+        if self.config.max_samples is not None:
+            rows = rows[:self.config.max_samples]
+        return self._split(rows, {"label": hf.ClassLabel(names=list(CALTECH101_NAMES)),
+                                  "sample_id": hf.Value("string")})
+
+
+def _caltech101_rank(path, purpose):
+    source_id = f"{path.parent.name}/{path.name}"
+    return hashlib.sha256(f"caltech101-v1:{purpose}:1234:{source_id}".encode()).digest()
+
 
 CIFAR_NAMES = (
     "airplane", "automobile", "bird", "cat", "deer", "dog", "frog", "horse", "ship", "truck",
