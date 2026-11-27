@@ -4,6 +4,7 @@ This protocol compares configured VLM task pipelines on frozen validation
 samples. Results live in the [benchmark report](README.md); its
 [Table field guide](README.md#table-field-guide) explains metric labels,
 reported columns, units and normalization.
+The [changelog](CHANGELOG.md) records changes to results, protocols and tooling.
 Python code lives in [`src/`](src/); model configurations and task specs live
 in [`setup/model-configs/`](setup/model-configs/) and
 [`setup/task-specs/`](setup/task-specs/). The code calls
@@ -37,6 +38,7 @@ benchmarks/
 │   └── charts/
 │       ├── model-profiles/    # One radar profile per model
 │       └── task-comparisons/  # One bar chart per task
+├── CHANGELOG.md                # Results, protocol and tooling history
 ├── methodology.md
 └── README.md                  # Generated model and task overview
 ```

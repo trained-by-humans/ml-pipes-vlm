@@ -1,8 +1,8 @@
 {
-  "generated_at": "2026-11-25T04:48:00.477499+00:00",
-  "summarizer_sha256": "27a63e901e2740e90bcfb9ce0731bc0f198eb3471a12ea14a27763ddbebd61ae",
+  "generated_at": "2026-11-27T05:57:31.139173+00:00",
+  "summarizer_sha256": "5b68d33515f6c66d20c3dae4d8cd9e4c5e20cc1fcb2598aff62c7f88b8e57110",
   "source_sha256": {
-    "benchmarks/src/generate_report.py": "27a63e901e2740e90bcfb9ce0731bc0f198eb3471a12ea14a27763ddbebd61ae",
+    "benchmarks/src/generate_report.py": "5b68d33515f6c66d20c3dae4d8cd9e4c5e20cc1fcb2598aff62c7f88b8e57110",
     "benchmarks/src/task_registry.py": "48f9d0cf820edf826a03130d06340cfd167c322c7462f585a0a07b87371ad6d8",
     "benchmarks/src/artifacts.py": "668b582acf85dee6681436bc7002f5d3635b240887874fec7ed815949e8651d5",
     "benchmarks/setup/task-specs/answer.json": "c246fcd034794a46d2a17d5cad467881e3954fcc634f50d465283d3a3c94c92a",
