@@ -87,7 +87,7 @@ Use `--task classify`, `--task detect`, `--task ground`, `--task answer`, or `--
 the other [built-in validations](../docs/validation.md#available-validations).
 
 `--task classify` defaults to [Caltech-101](../docs/validation.md#classify-caltech-101).
-Add `--data cifar10` to use CIFAR-10.
+Use `--data caltech256` or `--data cifar10` to select another classification dataset.
 
 Classification and detection use labels from the dataset for both named and
 local data. No task configuration is required; optional `--config` settings

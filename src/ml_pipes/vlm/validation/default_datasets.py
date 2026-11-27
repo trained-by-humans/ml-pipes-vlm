@@ -19,7 +19,7 @@ from ._caption import validate_captions
 from ._vqa import validate_targets
 
 __all__ = [
-    "Caltech101Builder", "COCO128Builder", "YOLOBuilder", "RefCOCOBuilder", "OVADBuilder",
+    "Caltech101Builder", "Caltech256Builder", "COCO128Builder", "YOLOBuilder", "RefCOCOBuilder", "OVADBuilder",
     "VQAv2Builder", "COCOCaptionsBuilder",
 ]
 
@@ -32,6 +32,7 @@ class DatasetInfo:
 
 DATASETS = {
     "caltech101": DatasetInfo("classify", ("train", "val", "test")),
+    "caltech256": DatasetInfo("classify", ("train", "val", "test")),
     "cifar10": DatasetInfo("classify", ("train", "val", "test")),
     "coco128": DatasetInfo("detect", ("train", "val")),
     "refcocog": DatasetInfo("ground", ("train", "val", "test")),
@@ -96,6 +97,33 @@ class _RowsBuilder(hf.GeneratorBasedBuilder):
 
 # Classification sources
 
+class _CaltechBuilder(_RowsBuilder):
+    """Shared image schema and deterministic partitioning for Caltech datasets."""
+
+    def _split_images(self, directory, class_ids, names):
+        rows = []
+        for category in sorted(directory.iterdir()):
+            if not category.is_dir():
+                continue
+            label = class_ids.get(category.name.lower())
+            if label is None:
+                raise ValueError(f"Unknown {self.DEFAULT_CONFIG_NAME} category: {category.name}")
+            images = sorted(category.glob("*.jpg"), key=lambda path: self._rank(path, "split"))
+            if len(images) <= 30:
+                raise ValueError(f"{self.DEFAULT_CONFIG_NAME} category requires more than 30 images: {category.name}")
+            images = images[:30] if self.config.source_split == "train" else images[30:]
+            rows.extend({"image": str(path), "im_file": str(path), "label": label,
+                         "sample_id": f"{category.name}/{path.name}"} for path in images)
+        rows.sort(key=lambda row: self._rank(Path(row["image"]), "order"))
+        if self.config.max_samples is not None:
+            rows = rows[:self.config.max_samples]
+        return self._split(rows, {"label": hf.ClassLabel(names=list(names)), "sample_id": hf.Value("string")})
+
+    def _rank(self, path, purpose):
+        source_id = f"{path.parent.name}/{path.name}"
+        return hashlib.sha256(f"{self.DEFAULT_CONFIG_NAME}-v1:{purpose}:1234:{source_id}".encode()).digest()
+
+
 CALTECH101_URL = "https://data.caltech.edu/records/mzrjq-6wc02/files/caltech-101.zip"
 CALTECH101_CHECKSUM = "md5:3138e1922a9193bfa496528edbbc45d0"
 
@@ -129,7 +157,7 @@ CALTECH101_PROTOCOL = (
 )
 
 
-class Caltech101Builder(_RowsBuilder):
+class Caltech101Builder(_CaltechBuilder):
     """Caltech-101 original images with a deterministic held-out partition."""
 
     DEFAULT_CONFIG_NAME = "caltech101"
@@ -151,30 +179,57 @@ class Caltech101Builder(_RowsBuilder):
         utils.check_checksum(archive, CALTECH101_CHECKSUM)
         directory = Path(manager.extract(archive)) / "caltech-101"
         directory = Path(manager.extract(str(directory / "101_ObjectCategories.tar.gz"))) / "101_ObjectCategories"
-        names = {name: index for index, name in enumerate(CALTECH101_NAMES)}
-        rows = []
-        for category in sorted(directory.iterdir()):
-            if not category.is_dir():
-                continue
-            label = names.get(category.name.lower())
-            if label is None:
-                raise ValueError(f"Unknown Caltech-101 category: {category.name}")
-            images = sorted(category.glob("*.jpg"), key=lambda path: _caltech101_rank(path, "split"))
-            if len(images) <= 30:
-                raise ValueError(f"Caltech-101 category requires more than 30 images: {category.name}")
-            images = images[:30] if self.config.source_split == "train" else images[30:]
-            rows.extend({"image": str(path), "im_file": str(path), "label": label,
-                         "sample_id": f"{category.name}/{path.name}"} for path in images)
-        rows.sort(key=lambda row: _caltech101_rank(Path(row["image"]), "order"))
-        if self.config.max_samples is not None:
-            rows = rows[:self.config.max_samples]
-        return self._split(rows, {"label": hf.ClassLabel(names=list(CALTECH101_NAMES)),
-                                  "sample_id": hf.Value("string")})
+        class_ids = {name: index for index, name in enumerate(CALTECH101_NAMES)}
+        return self._split_images(directory, class_ids, CALTECH101_NAMES)
 
 
-def _caltech101_rank(path, purpose):
-    source_id = f"{path.parent.name}/{path.name}"
-    return hashlib.sha256(f"caltech101-v1:{purpose}:1234:{source_id}".encode()).digest()
+CALTECH256_URL = "https://data.caltech.edu/records/nyy15-4j048/files/256_ObjectCategories.tar"
+CALTECH256_CHECKSUM = "md5:67b4f42ca05d46448c6bb8ecd2220f6d"
+
+CALTECH256_PROTOCOL = (
+    "Caltech-256, CaltechDATA DOI 10.22002/D1.20087, version 1.0; CC BY 4.0. "
+    "All 257 source categories, including clutter. Labels follow numeric source "
+    "category order with folder-number prefixes removed; integer labels are source IDs minus one. "
+    "Project partition v1: rank each class by SHA-256 of 'caltech256-v1:split:1234:' "
+    "+ source ID; first 30 images per class are train, remainder test; val aliases test. "
+    "Order each split by SHA-256 of 'caltech256-v1:order:1234:' + source ID before max_samples. "
+    "Source IDs are NNN.category/NNN_NNNN.jpg. This is a project-specific partition. "
+    "Images retain source resolution."
+)
+
+
+class Caltech256Builder(_CaltechBuilder):
+    """Caltech-256 original images with a deterministic held-out partition."""
+
+    DEFAULT_CONFIG_NAME = "caltech256"
+
+    def _info(self):
+        return hf.DatasetInfo(
+            description=CALTECH256_PROTOCOL,
+            homepage="https://doi.org/10.22002/D1.20087",
+            license="CC-BY-4.0",
+            citation=(
+                "Gregory Griffin, Alex Holub, Pietro Perona. Caltech 256, version 1.0. "
+                "CaltechDATA. https://doi.org/10.22002/D1.20087"
+            ),
+        )
+
+    def _split_generators(self, manager):
+        utils._split(self.config.source_split, DATASETS["caltech256"].splits)
+        archive = manager.download(CALTECH256_URL)
+        utils.check_checksum(archive, CALTECH256_CHECKSUM)
+        directory = Path(manager.extract(archive)) / "256_ObjectCategories"
+        categories = sorted(path.name for path in directory.iterdir() if path.is_dir())
+        names = []
+        for index, category in enumerate(categories, 1):
+            prefix, _, name = category.partition(".")
+            if prefix != f"{index:03d}" or not name:
+                raise ValueError(f"Invalid Caltech-256 category: {category}")
+            names.append(name)
+        if len(names) != 257 or len(set(names)) != 257 or names[-1] != "clutter":
+            raise ValueError("Caltech-256 requires 256 object categories and category 257.clutter")
+        class_ids = {category.lower(): index for index, category in enumerate(categories)}
+        return self._split_images(directory, class_ids, names)
 
 
 CIFAR_NAMES = (

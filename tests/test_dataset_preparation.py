@@ -16,7 +16,7 @@ import pytest
 
 from ml_pipes.vlm import Classify, Detect, Ground, ModelResponse
 from ml_pipes.vlm import validation
-from ml_pipes.vlm.validation import ClassificationValidator, load_caltech101, load_classification, load_refcocog, load_cifar10, load_coco128
+from ml_pipes.vlm.validation import ClassificationValidator, load_caltech101, load_caltech256, load_classification, load_refcocog, load_cifar10, load_coco128
 from ml_pipes.vlm.validation import default_datasets as constants
 
 
@@ -25,9 +25,9 @@ def http(hf_downloads):
     return hf_downloads
 
 
-def tar_bytes(members):
+def tar_bytes(members, *, compressed=True):
     stream = BytesIO()
-    with tarfile.open(fileobj=stream, mode="w:gz") as archive:
+    with tarfile.open(fileobj=stream, mode="w:gz" if compressed else "w") as archive:
         for name, content in members.items():
             member = tarfile.TarInfo(name)
             member.size = len(content)
@@ -55,6 +55,20 @@ def caltech_source(http, monkeypatch):
     content = stream.getvalue()
     http[0][constants.CALTECH101_URL] = content
     monkeypatch.setattr(constants, "CALTECH101_CHECKSUM", "sha256:" + hashlib.sha256(content).hexdigest())
+
+
+def caltech256_source(http, monkeypatch, *, omit=None):
+    pixels = jpeg(42)
+    names = {1: "ak47", 2: "american-flag", 257: "clutter"}
+    members = {
+        f"256_ObjectCategories/{category:03d}.{names.get(category, f'object-{category:03d}')}/{category:03d}_{index:04d}.jpg": pixels
+        for category in range(257, 0, -1) if category != omit
+        for index in range(31, 0, -1)
+    }
+    members["256_ObjectCategories/.DS_Store"] = b"not an image"
+    content = tar_bytes(members, compressed=False)
+    http[0][constants.CALTECH256_URL] = content
+    monkeypatch.setattr(constants, "CALTECH256_CHECKSUM", "sha256:" + hashlib.sha256(content).hexdigest())
 
 
 def coco_source(http, monkeypatch):
@@ -159,10 +173,60 @@ def test_caltech_limits_are_nested_and_completed_cache_is_reused(tmp_path, http,
     assert load_caltech101(max_samples=2, cache_dir=tmp_path)._fingerprint == small._fingerprint
 
 
-def test_caltech_checksum_is_verified_before_extraction(tmp_path, http):
-    http[0][constants.CALTECH101_URL] = b"wrong archive"
+def test_caltech256_maps_all_numeric_categories_and_partitions_clutter(tmp_path, http, monkeypatch):
+    caltech256_source(http, monkeypatch)
+    train = load_caltech256(split="train", cache_dir=tmp_path)
+    test = load_caltech256(split="test", cache_dir=tmp_path)
+    val = load_caltech256(max_samples=3, cache_dir=tmp_path)
+    assert len(train) == 7710 and len(test) == 257
+    assert set(train["sample_id"]).isdisjoint(test["sample_id"])
+    assert list(val["sample_id"]) == list(test["sample_id"][:3])
+    assert list(val["sample_id"]) == [
+        "207.object-207/207_0027.jpg", "148.object-148/148_0015.jpg", "068.object-068/068_0021.jpg",
+    ]
+    assert list(val["label"]) == [206, 147, 67]
+    names = val.features["label"].names
+    assert len(names) == 257 and names[:2] == ["ak47", "american-flag"] and names[-1] == "clutter"
+    assert set(test["label"]) == set(range(257))
+    clutter = next(row for row in test if row["label"] == 256)
+    assert clutter["sample_id"] == "257.clutter/257_0031.jpg"
+    assert val[0]["image"].size == (120, 60) and val[0]["image"].mode == "RGB"
+    assert val.info.dataset_name == "caltech256" and val.info.license == "CC-BY-4.0"
+    assert val.info.homepage == "https://doi.org/10.22002/D1.20087"
+    assert "caltech256-v1:split:1234:" in val.info.description
+    assert http[1] == [constants.CALTECH256_URL]
+    task = Classify(lambda request: ModelResponse({"labels": ["object-207"]}))
+    metrics = task.val(dataset=val, verbose=False)
+    assert metrics.top1 == pytest.approx(1 / 3) and metrics.names == tuple(names)
+
+
+def test_caltech256_builder_and_loader_share_cache_and_nested_limits(tmp_path, http, monkeypatch):
+    caltech256_source(http, monkeypatch)
+    builder = constants.Caltech256Builder(max_samples=2, cache_dir=tmp_path)
+    builder.download_and_prepare()
+    small = builder.as_dataset(split="val")
+    larger = load_caltech256(max_samples=4, cache_dir=tmp_path)
+    assert list(small["sample_id"]) == list(larger["sample_id"][:2])
+    assert small.features == larger.features
+    monkeypatch.setattr(hf.DownloadManager, "download", lambda *args, **kwargs: pytest.fail("Must reuse Arrow cache"))
+    assert load_caltech256(max_samples=2, cache_dir=tmp_path)._fingerprint == small._fingerprint
+
+
+def test_caltech256_rejects_incomplete_category_vocabulary(tmp_path, http, monkeypatch):
+    caltech256_source(http, monkeypatch, omit=257)
+    with pytest.raises(ValueError, match="requires 256 object categories"):
+        load_caltech256(max_samples=1, cache_dir=tmp_path)
+    assert not list(tmp_path.rglob("*.arrow"))
+
+
+@pytest.mark.parametrize('loader, url', [
+    (load_caltech101, constants.CALTECH101_URL),
+    (load_caltech256, constants.CALTECH256_URL),
+])
+def test_caltech_checksum_is_verified_before_extraction(tmp_path, http, loader, url):
+    http[0][url] = b"wrong archive"
     with pytest.raises(ValueError, match="checksum mismatch"):
-        load_caltech101(cache_dir=tmp_path)
+        loader(cache_dir=tmp_path)
     assert not list(tmp_path.rglob("*.arrow"))
 
 
@@ -212,6 +276,7 @@ def test_refcocog_builder_direct_use_has_source_and_split_defaults(tmp_path, htt
 
 @pytest.mark.parametrize("builder, options", [
     (constants.Caltech101Builder, {"source_split": "unknown"}),
+    (constants.Caltech256Builder, {"source_split": "unknown"}),
     (constants.COCO128Builder, {"source_split": "test"}),
     (constants.RefCOCOBuilder, {"source_split": "testA"}),
     (constants.RefCOCOBuilder, {"config_name": "refcoco"}),
@@ -277,6 +342,9 @@ def test_invalid_archive_checksum_does_not_publish_arrow_dataset(tmp_path, http)
     (load_caltech101, {'split': 'unknown'}),
     (load_caltech101, {'max_samples': 0}),
     (load_caltech101, {'max_samples': True}),
+    (load_caltech256, {'split': 'unknown'}),
+    (load_caltech256, {'max_samples': 0}),
+    (load_caltech256, {'max_samples': True}),
     (load_coco128, {'split': 'test'}),
     (load_refcocog, {'split': '../val'}),
     (load_cifar10, {'max_samples': 0}),
@@ -340,12 +408,15 @@ def test_task_val_loads_dataset_before_constructing_validator(tmp_path, http, mo
     assert events == ['load', 'construct', 'setup']
 
 
-@pytest.mark.parametrize('source', [None, 'caltech101', 'cifar10'])
+@pytest.mark.parametrize('source', [None, 'caltech101', 'caltech256', 'cifar10'])
 def test_runner_classification_selects_named_source(tmp_path, http, cifar, monkeypatch, capsys, source):
     from examples import run_validation
 
-    caltech_source(http, monkeypatch)
-    label = 'dog' if source == 'cifar10' else 'accordion'
+    if source == 'caltech256':
+        caltech256_source(http, monkeypatch)
+    else:
+        caltech_source(http, monkeypatch)
+    label = {'cifar10': 'dog', 'caltech256': 'object-207'}.get(source, 'accordion')
     monkeypatch.setattr(run_validation, 'create_backend', lambda args: lambda request: ModelResponse({'labels': [label]}))
     args = ['--task', 'classify', '--model', 'test', '--max-samples', '1', '--cache-dir', str(tmp_path)]
     if source is not None:
@@ -353,7 +424,9 @@ def test_runner_classification_selects_named_source(tmp_path, http, cifar, monke
     assert run_validation.main(args) == 0
     report = json.loads(capsys.readouterr().out)
     assert report['metrics']['accuracy_top1'] == 1
-    assert len(report['per_class']) == (10 if source == 'cifar10' else 102)
+    assert len(report['per_class']) == {'cifar10': 10, 'caltech256': 257}.get(source, 102)
+    if source == 'caltech256':
+        assert report['dataset_metadata']['dataset_name'] == 'caltech256'
     assert bool(cifar) == (source == 'cifar10')
 
 
