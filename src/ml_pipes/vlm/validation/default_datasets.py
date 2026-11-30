@@ -19,7 +19,7 @@ from ._caption import validate_captions
 from ._vqa import validate_targets
 
 __all__ = [
-    "Caltech101Builder", "Caltech256Builder", "COCO128Builder", "YOLOBuilder", "RefCOCOBuilder", "OVADBuilder",
+    "Caltech101Builder", "Caltech256Builder", "COCO2017Builder", "COCO128Builder", "YOLOBuilder", "RefCOCOBuilder", "OVADBuilder",
     "VQAv2Builder", "COCOCaptionsBuilder",
 ]
 
@@ -34,6 +34,7 @@ DATASETS = {
     "caltech101": DatasetInfo("classify", ("train", "val", "test")),
     "caltech256": DatasetInfo("classify", ("train", "val", "test")),
     "cifar10": DatasetInfo("classify", ("train", "val", "test")),
+    "coco2017": DatasetInfo("detect", ("val",)),
     "coco128": DatasetInfo("detect", ("train", "val")),
     "refcocog": DatasetInfo("ground", ("train", "val", "test")),
     "ovad": DatasetInfo("attributes", ("test", "val")),
@@ -42,7 +43,7 @@ DATASETS = {
 }
 
 DEFAULT_DATASETS = {
-    "classify": "caltech101", "detect": "coco128", "ground": "refcocog",
+    "classify": "caltech101", "detect": "coco2017", "ground": "refcocog",
     "attributes": "ovad", "answer": "vqav2", "describe": "coco_captions2017",
 }
 
@@ -241,7 +242,7 @@ CIFAR_REPO = "uoft-cs/cifar10"
 CIFAR_REVISION = "0b2714987fa478483af9968de7c934580d0bb9a2"
 
 
-# Detection: COCO128 and local YOLO
+# Detection: COCO val2017, COCO128 and local YOLO
 
 IMAGE_SUFFIXES = {".bmp", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp"}
 
@@ -261,6 +262,121 @@ COCO_NAMES = (
 COCO_URL = "https://github.com/ultralytics/assets/releases/download/v0.0.0/coco128.zip"
 
 COCO_CHECKSUM = "sha256:61e5e3028863d8ffc3b81d6a514603954889f0edd5e4b44c4ce60b2da99aeb8e"
+
+COCO2017_ANNOTATIONS_URL = (
+    "zip://annotations/instances_val2017.json::"
+    "https://s3.us-east-1.amazonaws.com/images.cocodataset.org/annotations/annotations_trainval2017.zip"
+)
+COCO2017_CHECKSUM = "sha256:e8c7f7908f1d7278341fae127d0da654f102f11bd7b21d8aeefa635b8c810b6f"
+COCO2017_IMAGE_URL = "https://s3.us-east-1.amazonaws.com/images.cocodataset.org/val2017/"
+COCO2017_PROTOCOL = (
+    "COCO val2017 instances; annotations CC BY 4.0, images retain individual source licenses. "
+    "All 80 source categories. Exclude whole images containing crowd/ignore annotations; "
+    "keep all ordinary instances and empty images. Project selection v1: order by SHA-256 "
+    "of 'coco2017-v1:order:1234:' + source filename before max_samples. "
+    "Original-resolution images, pixel xyxy boxes, source image/annotation/category IDs "
+    "and image license metadata retained. Pooled precision/recall/F1, not official COCO AP."
+)
+
+
+class COCO2017Builder(_RowsBuilder):
+    """COCO val2017 instances with whole-image crowd/ignore exclusion."""
+
+    DEFAULT_CONFIG_NAME = "coco2017"
+
+    def _info(self):
+        return hf.DatasetInfo(
+            description=COCO2017_PROTOCOL, homepage="https://cocodataset.org/",
+            license="Annotations: CC-BY-4.0; images: individual source licenses (see license_id/license_url).",
+            citation="Lin et al. Microsoft COCO: Common Objects in Context. ECCV 2014. doi:10.1007/978-3-319-10602-1_48",
+        )
+
+    def _split_generators(self, manager):
+        utils._split(self.config.source_split, DATASETS["coco2017"].splits)
+        # Native fsspec ZIP-over-HTTP reads just this member; bound read-ahead so
+        # locating the ZIP directory does not fetch large neighboring members.
+        storage_options = manager.download_config.storage_options
+        try:
+            manager.download_config.storage_options = {
+                **storage_options, "zip": {},
+                "https": {**storage_options.get("https", {}), "block_size": 65536},
+                "http": {**storage_options.get("http", {}), "block_size": 65536},
+            }
+            annotation = manager.download(COCO2017_ANNOTATIONS_URL)
+        finally:
+            manager.download_config.storage_options = storage_options
+        utils.check_checksum(annotation, COCO2017_CHECKSUM)
+        rows = _coco2017_selection(json.loads(Path(annotation).read_text()))
+        rows = utils._images(rows[:self.config.max_samples], manager=manager, prefix=COCO2017_IMAGE_URL)
+        features = _detection_features(COCO_NAMES)
+        features["objects"].update(annotation_id=hf.List(hf.Value("int64")),
+                                   source_category_id=hf.List(hf.Value("int64")))
+        features.update(image_id=hf.Value("int64"), sample_id=hf.Value("string"),
+                        license_id=hf.Value("int64"), license_url=hf.Value("string"))
+        return self._split(rows, features)
+
+
+def _coco2017_selection(data):
+    """Validate original instances and select eligible images before image I/O."""
+    if (not isinstance(data, dict)
+            or any(not isinstance(data.get(key), list) for key in ("images", "annotations", "categories", "licenses"))):
+        raise ValueError("Expected COCO images, annotations, categories and licenses lists")
+    categories = data["categories"]
+    if any(not isinstance(c, dict) or type(c.get("id")) is not int for c in categories):
+        raise ValueError("Invalid COCO category ID")
+    categories = sorted(categories, key=lambda c: c["id"])
+    if (tuple(c.get("name") for c in categories) != COCO_NAMES
+            or len({c["id"] for c in categories}) != len(COCO_NAMES)):
+        raise ValueError("COCO val2017 requires the complete 80-category vocabulary")
+    category_ids = {c["id"]: i for i, c in enumerate(categories)}
+    licenses = {}
+    for license in data["licenses"]:
+        if (not isinstance(license, dict) or type(license.get("id")) is not int
+                or license["id"] in licenses or not isinstance(license.get("url"), str) or not license["url"]):
+            raise ValueError("Invalid or duplicate COCO license")
+        licenses[license["id"]] = license["url"]
+    images = {}
+    for image in data["images"]:
+        if (not isinstance(image, dict) or type(image.get("id")) is not int or image["id"] < 0
+                or image["id"] in images or image.get("file_name") != f"{image['id']:012d}.jpg"
+                or any(type(image.get(key)) is not int or image[key] <= 0 for key in ("width", "height"))
+                or type(image.get("license")) is not int or image["license"] not in licenses):
+            raise ValueError("Invalid or duplicate COCO image metadata")
+        images[image["id"]] = {
+            "image_id": image["id"], "sample_id": image["file_name"], "file_name": image["file_name"],
+            "image_size": (image["width"], image["height"]),
+            "license_id": image["license"], "license_url": licenses[image["license"]],
+            "objects": {"bbox": [], "category": [], "annotation_id": [], "source_category_id": []},
+        }
+    seen, excluded = set(), set()
+    for annotation in data["annotations"]:
+        if (not isinstance(annotation, dict) or type(annotation.get("id")) is not int
+                or annotation["id"] in seen or type(annotation.get("image_id")) is not int
+                or annotation["image_id"] not in images or type(annotation.get("category_id")) is not int
+                or annotation["category_id"] not in category_ids
+                or any(type(annotation.get(key, 0)) not in (int, bool) or annotation.get(key, 0) not in (0, 1)
+                       for key in ("iscrowd", "ignore"))):
+            raise ValueError("Invalid COCO annotation ID, reference or crowd/ignore flag")
+        seen.add(annotation["id"])
+        row = images[annotation["image_id"]]
+        box = annotation.get("bbox")
+        if (not isinstance(box, list) or len(box) != 4
+                or any(type(v) not in (int, float) for v in box) or not np.isfinite(box).all()):
+            raise ValueError("Invalid COCO bounding box")
+        x, y, w, h = box
+        if (w <= 0 or h <= 0 or x < 0 or y < 0
+                or x + w > row["image_size"][0] + 1e-6 or y + h > row["image_size"][1] + 1e-6):
+            raise ValueError("COCO bounding box must have positive size and lie within its image")
+        if annotation.get("iscrowd", 0) or annotation.get("ignore", 0):
+            excluded.add(annotation["image_id"])
+        objects = row["objects"]
+        objects["bbox"].append([x, y, x + w, y + h])
+        objects["category"].append(category_ids[annotation["category_id"]])
+        objects["annotation_id"].append(annotation["id"])
+        objects["source_category_id"].append(annotation["category_id"])
+    rows = [row for image_id, row in images.items() if image_id not in excluded]
+    rows.sort(key=lambda row: hashlib.sha256(f"coco2017-v1:order:1234:{row['sample_id']}".encode()).digest())
+    return rows
 
 
 class COCO128Builder(_RowsBuilder):

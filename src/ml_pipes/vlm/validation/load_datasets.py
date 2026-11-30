@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from datasets import Dataset
 
 __all__ = [
-    "load_caltech101", "load_caltech256", "load_cifar10", "load_classification", "load_coco128", "load_yolo",
+    "load_caltech101", "load_caltech256", "load_cifar10", "load_classification", "load_coco2017", "load_coco128", "load_yolo",
     "load_refcocog", "load_refcoco", "load_ovad", "load_vqav2", "load_coco_captions2017",
 ]
 
@@ -110,6 +110,17 @@ def load_classification(root: str | Path, *, split: str = "val", class_ids=None,
     if max_samples is not None:
         dataset = dataset.select(range(min(max_samples, len(dataset))))
     return dataset.cast_column("image", hf.Image())
+
+
+def load_coco2017(*, split: str = "val", max_samples: int | None = None, cache_dir=None) -> Dataset:
+    """Load COCO val2017, excluding whole crowd/ignore images before sample limits.
+
+    Retains all 80 categories and empty images. Caches the original validation
+    annotation member and downloads only selected images, at source resolution.
+    """
+    from . import default_datasets as defaults
+
+    return _build(defaults.COCO2017Builder(source_split=split, max_samples=max_samples, cache_dir=cache_dir))
 
 
 def load_coco128(*, split: str = "val", max_samples: int | None = None, cache_dir=None) -> Dataset:

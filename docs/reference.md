@@ -152,7 +152,7 @@ datasets and metric types:
 | Task | Validator | Metrics | Available datasets / formats |
 |---|---|---|---|
 | `Classify` | `ClassificationValidator` | `ClassificationMetrics` | **`caltech101`**, `caltech256`, `cifar10`; class folders (local) |
-| `Detect` | `DetectionValidator` | `DetectionMetrics` | **`coco128`**; YOLO YAML/TXT (local) |
+| `Detect` | `DetectionValidator` | `DetectionMetrics` | **`coco2017`**, `coco128`; YOLO YAML/TXT (local) |
 | `Ground` | `GroundingValidator` | `GroundingMetrics` | **`refcocog`** (automatic or local); `refcoco`, `refcoco+` (local) |
 | `Attributes` | `AttributesValidator` | `AttributesMetrics` | **`ovad`** (automatic or local OVAD JSON) |
 | `Answer` | `AnswerValidator` | `AnswerMetrics` | **`vqav2`** (automatic or local VQA v2 JSON) |
@@ -205,6 +205,7 @@ Import from `ml_pipes.vlm.validation`. Return type: Hugging Face `Dataset`.
 load_caltech101(*, split="val", max_samples=None, cache_dir=None)
 load_caltech256(*, split="val", max_samples=None, cache_dir=None)
 load_cifar10(*, split="test", classes=None, max_samples=None, cache_dir=None)
+load_coco2017(*, split="val", max_samples=None, cache_dir=None)
 load_coco128(*, split="val", max_samples=None, cache_dir=None)
 load_refcocog(*, split="val", max_samples=None, cache_dir=None)
 load_ovad(annotations=None, images=None, *, split="val", groups=None,
@@ -220,7 +221,8 @@ load_refcoco(annotations, images, *, dataset="refcocog", split="val",
 ```
 
 See [dataset loading](validation.md#default-datasets-and-downloads),
-[Caltech-101 selection](validation.md#classify-caltech-101), and
+[Caltech-101 selection](validation.md#classify-caltech-101),
+[COCO val2017 selection](validation.md#detect-coco-val2017), and
 [local benchmark formats](validation.md#local-benchmark-formats).
 
 ### Validator classes
