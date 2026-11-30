@@ -25,7 +25,7 @@ def hf_downloads(tmp_path, monkeypatch):
 
     def cached_path(url, download_config=None, **kwargs):
         url = str(url)
-        if not url.startswith(('http://', 'https://')):
+        if not url.startswith(('http://', 'https://', 'zip://')):
             return original(url, download_config=download_config, **kwargs)
         if url not in sources:
             raise AssertionError(f'Unexpected download: {url}')

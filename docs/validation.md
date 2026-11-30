@@ -45,7 +45,7 @@ weights and generated cache files.
 | Task | Default dataset | Dataset scope | Splits | Metrics | Download behavior | Archive size |
 |---|---|---|---|---|---|---|
 | `Classify` | **Caltech-101** (`caltech101`) | **val/test:** 6,084 images, roughly 300×200; 102 labels including background | train, val, test; **val aliases test** | Top-1 accuracy; per-class precision/recall/F1; confusion matrix | Download the full archive; cache selected rows | 137.4 MB |
-| `Detect` | **COCO128** (`coco128`) | 128 images; 941 boxes; 71 represented classes in an 80-class vocabulary | train, val; **same images in both** | Precision/recall/F1 and TP/FP/FN at a selected IoU threshold | HF caches the archive and builds selected rows | 6.98 MB |
+| `Detect` | **COCO val2017** (`coco2017`) | 4,589 eligible images; 27,436 boxes; 80 labels | val | Precision/recall/F1 and TP/FP/FN at a selected IoU threshold | Cache validation annotations; download only selected images | ≈6.5 MB compressed annotations; images additional |
 | `Ground`, box | **RefCOCOg UMD** (`refcocog`) | **val:** 1,300 unique images; 4,896 expressions; 80-category reporting vocabulary | train, val, test | Accuracy at IoU ≥0.5 / 0.75 / 0.9; mean IoU | Cache the shared annotation archive; download images referenced by selected expressions | 1.08 GB shared archive; val JSON 2.27 MB; images additional |
 | `Ground`, point | **RefCOCOg UMD** (`refcocog`) | Same expressions and target boxes as box mode | train, val, test | Point-in-box accuracy | Shares box-mode data and cache | Same as box mode |
 | `Attributes` | **OVAD** (`ovad`) | 14,300 source objects; 14,072 eligible objects in 2,000 images; 22 categorical groups | test, val; **val aliases the same benchmark**; no train | Categorical accuracy; mean attribute accuracy; macro F1; per-group reports | Download annotations and images referenced by selected objects | 1.13 MB annotations; images additional |
@@ -57,7 +57,8 @@ validator. Local RefCOCO/RefCOCO+ data can reuse grounding validation; see
 [local data](#using-your-own-dataset).
 
 **Interpretation limits:** Small Caltech-101 samples do not support reliable
-per-class estimates. COCO128 is a smoke dataset drawn from COCO training data.
+per-class estimates. Detection uses the COCO validation pool after excluding
+whole images with crowd/ignore annotations, rather than the full COCO population.
 RefCOCO-family targets do not measure annotated ambiguity, rejection quality,
 or multiple-target resolution.
 The OVAD protocol here adapts independent attribute annotations to categorical
@@ -66,6 +67,7 @@ decisions; it is distinct from official OVAD attribute mAP.
 Dataset sources: [Caltech-101 (CC BY 4.0)](https://doi.org/10.22002/D1.20086),
 [Caltech-256 (CC BY 4.0)](https://doi.org/10.22002/D1.20087),
 [CIFAR-10 on HF](https://huggingface.co/datasets/uoft-cs/cifar10),
+[COCO (annotation and image terms)](https://cocodataset.org/#termsofuse),
 [COCO128](https://github.com/ultralytics/assets/releases/download/v0.0.0/coco128.zip),
 [MDETR RefCOCO annotations](https://zenodo.org/records/4729015),
 [OVAD](https://lmb.informatik.uni-freiburg.de/resources/datasets/ovad.zip),
@@ -182,7 +184,7 @@ dataset = load_caltech256(max_samples=100)
 metrics = task.val(dataset=dataset)
 ```
 
-### Detect: COCO128
+### Detect: COCO val2017
 
 | Validation setting | Purpose |
 |---|---|
@@ -196,10 +198,16 @@ metrics = task.val(match_iou=0.75, max_samples=100)
 print(metrics.precision, metrics.recall, metrics.f1)
 ```
 
-Dataset labels replace constructor labels for detection
-validation.
+Dataset labels replace constructor labels, retaining all 80 categories after
+sampling. Whole images containing crowd/ignore annotations are excluded;
+all ordinary instances and empty images remain eligible. Sample limits apply
+after a fixed hash ordering; see
+the [selection protocol](../src/ml_pipes/vlm/validation/default_datasets.py).
+
+For explicit COCO128 loading, see the [dataset loaders](reference.md#dataset-loaders).
 
 Detection does not report AP/mAP because predictions have no confidence ranking.
+Its pooled precision/recall/F1 is distinct from official COCO evaluation.
 
 ### Ground: RefCOCOg
 

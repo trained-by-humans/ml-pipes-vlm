@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
             DescribeMetrics(tokenizer_version=args.tokenizer_version, cache_dir=args.cache_dir).prepare()
         started = perf_counter()
         loaders = {
-            "classify": validation.load_caltech101, "detect": validation.load_coco128,
+            "classify": validation.load_caltech101, "detect": validation.load_coco2017,
             "ground": validation.load_refcocog, "attributes": validation.load_ovad,
             "answer": validation.load_vqav2, "describe": validation.load_coco_captions2017,
         }
@@ -98,6 +98,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Loading {args.data} split {args.split}...", file=sys.stderr, flush=True)
             loader = {
                 "caltech256": validation.load_caltech256, "cifar10": validation.load_cifar10,
+                "coco128": validation.load_coco128,
             }.get(args.data, loaders[args.task])
             dataset = loader(**options)
         elif args.task == "classify":

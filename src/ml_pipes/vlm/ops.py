@@ -116,7 +116,7 @@ class _Task:
 
         defaults = {
             Classify: (validation.load_caltech101, validation.ClassificationValidator),
-            Detect: (validation.load_coco128, validation.DetectionValidator),
+            Detect: (validation.load_coco2017, validation.DetectionValidator),
             Ground: (validation.load_refcocog, validation.GroundingValidator),
             Attributes: (validation.load_ovad, validation.AttributesValidator),
             Answer: (validation.load_vqav2, validation.AnswerValidator),
