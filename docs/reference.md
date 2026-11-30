@@ -220,7 +220,7 @@ load_refcoco(annotations, images, *, dataset="refcocog", split="val",
              max_samples=None, cache_dir=None)
 ```
 
-See [dataset loading](validation.md#default-datasets-and-downloads),
+See [validation calls](validation.md#calling-validation),
 [Caltech-101 selection](validation.md#classify-caltech-101),
 [COCO val2017 selection](validation.md#detect-coco-val2017), and
 [local benchmark formats](validation.md#local-benchmark-formats).

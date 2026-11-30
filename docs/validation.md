@@ -24,7 +24,6 @@ logic for every data source.
 | Include failed predictions in scoring and report them        | Drop failures or stop on every model error                            | Avoids inflating scores by evaluating only successful calls; aggregate quality includes execution reliability                          |
 | Use task-specific metrics and explicit evaluation scopes     | Report one universal score                                            | Preserves the distinction between classification, detection, localization, and attributes; scores across tasks are not interchangeable |
 | Calculate caption metrics locally with a pinned PTB tokenizer | Unmaintained COCO Python packages; TorchMetrics as a future replacement | Avoids a metric framework dependency while preserving COCO scoring; requires Java, and tokenizer changes affect scores |
-| Use Caltech-101 for classification validation                | CIFAR-10, Imagenette, Caltech-256                                     | Higher-resolution images and broader class coverage than CIFAR-10 |
 
 Dataset loading and validation have separate responsibilities:
 
@@ -33,8 +32,6 @@ Dataset loading and validation have separate responsibilities:
 | Dataset loader        | Prepare images or crops and annotations as HF-style sample dictionaries |
 | Dataset schema        | Define target columns, geometry, and complete categorical vocabularies |
 | Evaluation            | Compare public task results with targets and accumulate metrics      |
-
-## Implementation notes
 
 ### Available validations
 
@@ -55,14 +52,6 @@ weights and generated cache files.
 `ClassifyMultiLabel` requires an explicit custom
 validator. Local RefCOCO/RefCOCO+ data can reuse grounding validation; see
 [local data](#using-your-own-dataset).
-
-**Interpretation limits:** Small Caltech-101 samples do not support reliable
-per-class estimates. Detection uses the COCO validation pool after excluding
-whole images with crowd/ignore annotations, rather than the full COCO population.
-RefCOCO-family targets do not measure annotated ambiguity, rejection quality,
-or multiple-target resolution.
-The OVAD protocol here adapts independent attribute annotations to categorical
-decisions; it is distinct from official OVAD attribute mAP.
 
 Dataset sources: [Caltech-101 (CC BY 4.0)](https://doi.org/10.22002/D1.20086),
 [Caltech-256 (CC BY 4.0)](https://doi.org/10.22002/D1.20087),
@@ -152,6 +141,11 @@ Each call returns fresh metrics and stores them as `task.metrics`.
 | `cache_dir` | Override the cache directory |
 | `verbose=False` | Disable progress and aggregate output on stderr |
 
+Hugging Face caches source downloads and prepared datasets for reuse; see its
+[cache settings](https://huggingface.co/docs/datasets/cache).
+Passing `dataset=` skips default loading. With loaded data, `max_samples`
+limits evaluation only.
+
 For the complete argument contracts, see the
 [API reference](reference.md#task-validation).
 
@@ -184,6 +178,9 @@ dataset = load_caltech256(max_samples=100)
 metrics = task.val(dataset=dataset)
 ```
 
+> [!IMPORTANT]
+> Per-class scores based on only a few images are unreliable.
+
 ### Detect: COCO val2017
 
 | Validation setting | Purpose |
@@ -199,15 +196,18 @@ print(metrics.precision, metrics.recall, metrics.f1)
 ```
 
 Dataset labels replace constructor labels, retaining all 80 categories after
-sampling. Whole images containing crowd/ignore annotations are excluded;
-all ordinary instances and empty images remain eligible. Sample limits apply
-after a fixed hash ordering; see
-the [selection protocol](../src/ml_pipes/vlm/validation/default_datasets.py).
+sampling. Sample limits apply after a fixed hash ordering;
+see the [selection protocol](../src/ml_pipes/vlm/validation/default_datasets.py).
 
 For explicit COCO128 loading, see the [dataset loaders](reference.md#dataset-loaders).
 
 Detection does not report AP/mAP because predictions have no confidence ranking.
 Its pooled precision/recall/F1 is distinct from official COCO evaluation.
+
+> [!IMPORTANT]
+> Whole images containing crowd/ignore annotations are excluded. The remaining
+> pool retains all ordinary instances and empty images; scores describe this
+> filtered validation pool.
 
 ### Ground: RefCOCOg
 
@@ -221,6 +221,10 @@ print(metrics.results_dict["point_in_box_accuracy"])
 
 Dataset expressions replace the constructor target. Dataset categories group
 the reported scores.
+
+> [!IMPORTANT]
+> RefCOCO-family targets do not measure annotated ambiguity, rejection quality,
+> or multiple-target resolution.
 
 ### Attributes: OVAD
 
@@ -251,6 +255,9 @@ Each selected group requires its complete dataset vocabulary. The categorical
 adaptation excludes `color` and `clothes color`, objects with annotated area
 below 50 pixels², and objects without a known target in the selected groups.
 Group selection can therefore change sample eligibility before the sample limit.
+
+> [!IMPORTANT]
+> These categorical scores are distinct from official OVAD attribute mAP.
 
 ### Answer: VQA v2
 
@@ -323,36 +330,6 @@ frequencies (IDF) and the resulting score. A one-image run has zero IDF and
 therefore `cider=0`. Use a fixed selection of multiple images for comparisons.
 Long descriptions can also score poorly against short references because of
 CIDEr's length penalty.
-
-### Default datasets and downloads
-
-When `dataset` is omitted, `.val()` downloads and prepares the task's default
-dataset before inference:
-
-```python
-metrics = Ground(backend).val(max_samples=100, cache_dir="./dataset-cache")
-```
-
-Hugging Face caches source downloads and prepared datasets for reuse. Set
-`cache_dir` to choose the cache location, or use
-[Hugging Face's cache settings](https://huggingface.co/docs/datasets/cache).
-`max_samples` limits selected samples, but some sources still require full
-archive downloads; see [download behavior and sizes](#available-validations).
-
-To select a split, inspect samples, or prepare data ahead of inference, call a
-[dataset loader](reference.md#dataset-loaders) and pass its result to `.val()`:
-
-```python
-from ml_pipes.vlm.validation import load_refcocog
-
-dataset = load_refcocog(split="val", max_samples=100, cache_dir="./dataset-cache")
-metrics = Ground(backend).val(dataset=dataset)
-```
-
-Providing `dataset=` skips default dataset loading. This works with the loaders'
-Hugging Face `Dataset` objects and with [custom datasets](#using-your-own-dataset)
-that follow the task's sample schema. With loaded data, `.val(max_samples=...)`
-limits evaluation only.
 
 ### Results
 
