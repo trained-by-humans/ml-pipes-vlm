@@ -149,6 +149,8 @@ def task_settings(task_name):
     settings = {}
     if spec.geometry:
         settings["geometry"] = spec.geometry
+    if spec.single_target is not None:
+        settings["single_target"] = spec.single_target
     if spec.context is not None:
         settings["context"] = spec.context
     return settings

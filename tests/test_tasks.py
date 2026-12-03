@@ -323,19 +323,18 @@ def test_detection_rejects_unrequested_class(image):
         Detect(backend, ["window"])(image)
 
 
-@pytest.mark.parametrize("status", ["not_found", "ambiguous"])
-def test_ground_absence_and_ambiguity(image, status):
-    backend, _ = backend_for({"status": status, "box": None})
-    assert Ground(backend, "the leftmost window")(image) == GroundingResult(
-        status, None, (200, 100)
-    )
-
-
-def test_ground_found_returns_one_box(image):
+@pytest.mark.parametrize("count", [0, 1, 2])
+def test_ground_returns_matching_boxes_in_pixels(image, count):
     backend, _ = backend_for({
-        "status": "found", "box": {"x1": 0, "y1": 0, "x2": 0.5, "y2": 1},
+        "boxes": [
+            {"x1": 0.1, "y1": 0.2, "x2": 0.6, "y2": 0.8},
+            {"x1": 0.2, "y1": 0.3, "x2": 0.8, "y2": 0.9},
+        ][:count],
     })
-    assert Ground(backend, "left window")(image).box == BoundingBox(0, 0, 100, 100)
+    assert Ground(backend, "the red window", single_target=False)(image) == GroundingResult(
+        (BoundingBox(20, 20, 120, 80), BoundingBox(40, 30, 160, 90))[:count],
+        (200, 100),
+    )
 
 
 @pytest.mark.parametrize("default", [None, "the left window"])
@@ -344,15 +343,19 @@ def test_ground_call_targets_do_not_change_configuration(image, default):
 
     def backend(request):
         requests.append(request)
+        if 'Target: "the upper window"' in request.instruction:
+            return ModelResponse({"status": "found", "box": []})
         return ModelResponse({
             "status": "found", "box": {"x1": 0, "y1": 0, "x2": 0.5, "y2": 1},
         })
 
     task = Ground(backend, default, context="Resolve a whole window.")
     instruction = task._instruction
-    targets = ["the right window", "the middle window"]
-    for target in targets:
-        assert task((image, target)).box == BoundingBox(0, 0, 100, 100)
+    targets = ["the right window", "the upper window", "the middle window"]
+    assert task((image, targets[0])).boxes == (BoundingBox(0, 0, 100, 100),)
+    with pytest.raises(ResponseSchemaError):
+        task((image, targets[1]))
+    assert task((image, targets[2])).boxes == (BoundingBox(0, 0, 100, 100),)
     if default is not None:
         task(image=image)
         targets.append(default)
@@ -365,6 +368,7 @@ def test_ground_call_targets_do_not_change_configuration(image, default):
     assert len(requests) == len(targets)
     for request, target in zip(requests, targets):
         assert request.image is image
+        assert "Return found with one box when uniquely resolved" in request.instruction
         assert "Target: " + json.dumps(target) + "\nContext:" in request.instruction
         assert request.instruction.count("Target: ") == 1
         assert "Resolve a whole window." in request.instruction
@@ -387,9 +391,17 @@ def test_ground_invalid_constructor_target_fails_before_inference(target):
     assert calls == []
 
 
+@pytest.mark.parametrize("single_target", [None, 1, "false"])
+def test_ground_rejects_nonboolean_single_target(single_target):
+    backend, calls = backend_for({"status": "not_found", "box": None})
+    with pytest.raises(ValueError, match="single_target must be a boolean"):
+        Ground(backend, "the window", single_target=single_target)
+    assert calls == []
+
+
 def test_ground_tuple_requires_an_explicit_string_target(image):
     backend, calls = backend_for({"status": "not_found", "box": None})
-    assert Ground(backend, "the cat")(image=image).status == "not_found"
+    assert Ground(backend, "the cat")(image=image).boxes == ()
     with pytest.raises(ValueError, match="requires a target"):
         Ground(backend)((image, None))
     with pytest.raises(ValueError, match="requires a target"):
@@ -403,7 +415,7 @@ def test_ground_default_target_in_pipeline(image):
     contract = pipeline.validate(strict=True)
     assert contract.input_type == ImageInput | tuple[ImageInput, str]
     assert contract.output_type is GroundingResult
-    assert pipeline(image).status == "not_found"
+    assert pipeline(image).boxes == ()
     assert pipeline.validate(pipeline_input_type=ImagePayload, strict=True).input_type is ImagePayload
     with pytest.raises(PipelineValidationError):
         pipeline.validate(pipeline_input_type=tuple[ImagePayload, int], strict=True)
@@ -420,17 +432,17 @@ def test_ground_dynamic_target_in_pipeline(image, default):
     contract = pipeline.validate(strict=True)
     assert contract.input_type is ImagePayload
     assert contract.output_type is GroundingResult
-    assert pipeline(image) == GroundingResult("not_found", None, (200, 100))
+    assert pipeline(image) == GroundingResult((), (200, 100))
     assert len(calls) == 1
 
 
 def test_ground_without_default_requires_target_in_pipeline(image):
-    backend, calls = backend_for({"status": "ambiguous", "box": None})
+    backend, calls = backend_for({"status": "not_found", "box": None})
     pipeline = Pipeline([Ground(backend)])
     contract = pipeline.validate(strict=True)
     assert contract.input_type == tuple[ImageInput, str]
     assert contract.output_type is GroundingResult
-    assert pipeline((image, "the window")) == GroundingResult("ambiguous", None, (200, 100))
+    assert pipeline((image, "the window")) == GroundingResult((), (200, 100))
     with pytest.raises(PipelineValidationError):
         pipeline.validate(pipeline_input_type=ImagePayload, strict=True)
     with pytest.raises(PipelineValidationError):
@@ -439,15 +451,39 @@ def test_ground_without_default_requires_target_in_pipeline(image):
 
 
 @pytest.mark.parametrize("data", [
-    {"status": "found", "box": None},
-    {"status": "not_found", "box": {"x1": 0, "y1": 0, "x2": 1, "y2": 1}},
-    {"status": "ambiguous", "box": {"x1": 0, "y1": 0, "x2": 1, "y2": 1}},
-    {"status": "unknown", "box": None},
+    {},
+    {"boxes": None},
+    {"boxes": {"x1": 0, "y1": 0, "x2": 1, "y2": 1}},
+    {"points": []},
+    {"boxes": [], "points": []},
+    {"box": None},
 ])
-def test_ground_status_and_geometry_must_agree(image, data):
+def test_ground_box_schema_requires_only_a_box_array(image, data):
     backend, _ = backend_for(data)
-    with pytest.raises(InvalidModelResponseError):
+    with pytest.raises(ResponseSchemaError):
+        Ground(backend, "window", single_target=False)(image)
+
+
+@pytest.mark.parametrize(("data", "error"), [
+    ({}, ResponseSchemaError),
+    ({"box": None}, ResponseSchemaError),
+    ({"status": "found", "box": [{"x1": 0, "y1": 0, "x2": 1, "y2": 1}]}, ResponseSchemaError),
+    ({"status": "found", "box": None}, ResponseConstraintError),
+    ({"status": "ambiguous", "box": {"x1": 0, "y1": 0, "x2": 1, "y2": 1}}, ResponseConstraintError),
+])
+def test_single_target_ground_requires_a_box_consistent_with_status(image, data, error):
+    backend, _ = backend_for(data)
+    with pytest.raises(error):
         Ground(backend, "window")(image)
+
+
+@pytest.mark.parametrize("geometry", ["box", "point"])
+@pytest.mark.parametrize("status", ["not_found", "ambiguous"])
+def test_single_target_ground_returns_empty_collections_without_a_unique_match(image, geometry, status):
+    backend, _ = backend_for({"status": status, geometry: None})
+    assert Ground(backend, "the window", geometry=geometry, single_target=True)(image) == GroundingResult(
+        (), (200, 100), geometry=geometry,
+    )
 
 
 def test_attributes_require_exact_choices_and_support_arbitrary_names(image):
@@ -676,6 +712,17 @@ def test_validation_feedback_can_correct_response(image):
     assert len(calls[1][0]) > len(calls[0][0])
 
 
+def test_ground_correction_preserves_multiple_matches(image):
+    left = {"x1": 0.1, "y1": 0.2, "x2": 0.4, "y2": 0.8}
+    right = {"x1": 0.6, "y1": 0.2, "x2": 0.9, "y2": 0.8}
+    backend, calls = backend_for(
+        {"boxes": [left, {**right, "x2": 2}]}, {"boxes": [left, right]}, retries=1,
+    )
+    result = Ground(backend, "the red window", single_target=False)(image)
+    assert result.boxes == (BoundingBox(20, 20, 80, 80), BoundingBox(120, 20, 180, 80))
+    assert len(calls) == result.usage.requests == 2
+
+
 def test_correction_budget_is_bounded(image):
     backend, calls = backend_for({"labels": ["unknown"]}, retries=2)
     with pytest.raises(InvalidModelResponseError):
@@ -710,14 +757,18 @@ def test_syntax_errors_preserve_parse_details(image, mode):
     (lambda b: Classify(b, ["clean"]), {"labels": ["clean"], "extra": True}, ResponseSchemaError, "extra"),
     (lambda b: Classify(b, ["clean"]), {"labels": ["unknown"]}, ResponseConstraintError, "labels.0"),
     (lambda b: ClassifyMultiLabel(b, ["clean", "dirty"]), {"labels": ["clean", "clean"]}, ResponseConstraintError, "unique"),
+    (lambda b: Ground(b, "chair", geometry="point", single_target=False),
+     {"points": [{"x": 0.5, "y": 0.5}, {"x": [0.55, 0.24], "y": 0.5}]},
+     ResponseSchemaError, r"points\.1\.x"),
     (lambda b: Ground(b, "chair", geometry="point"),
-     {"status": "found", "point": {"x": [0.55, 0.24]}}, ResponseSchemaError, "point.x"),
+     {"status": "found", "point": {"x": "0.5", "y": 0.5}}, ResponseSchemaError, r"point\.x"),
     (lambda b: Ground(b, "chair", geometry="point"),
-     {"status": "found", "point": {"x": "0.5", "y": 0.5}}, ResponseSchemaError, "point.x"),
-    (lambda b: Ground(b, "chair", geometry="point"),
-     {"status": "found", "point": {"x": 2, "y": 0.5}}, ResponseConstraintError, "point.x"),
-    (lambda b: Ground(b, "chair"),
-     {"status": "found", "box": {"x1": 0, "y1": 0, "x2": 0, "y2": 0}}, ResponseConstraintError, "Boxes require"),
+     {"status": "found", "point": {"x": 2, "y": 0.5}}, ResponseConstraintError, r"point\.x"),
+    (lambda b: Ground(b, "chair", single_target=False),
+     {"boxes": [{"x1": 0, "y1": 0, "x2": 1, "y2": 1}, {"x1": 0, "y1": 0, "x2": 0, "y2": 0}]},
+     ResponseConstraintError, r"(?s)boxes\.1.*Boxes require"),
+    (lambda b: Ground(b, "chair"), {"status": "found", "box": {"x1": 0, "y1": 0, "x2": 0, "y2": 0}},
+     ResponseConstraintError, r"(?s)box.*Boxes require"),
     (lambda b: Describe(b), {"description": " \n"}, ResponseConstraintError, "nonempty"),
     (lambda b: Describe(b), {"description": ""}, ResponseConstraintError, "at least 1"),
     (lambda b: Answer(b, "What color?"), {"status": "answered", "answer": None}, ResponseConstraintError, "required"),

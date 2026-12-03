@@ -458,8 +458,9 @@ class DetectionMetrics(_RunMetrics):
 
 
 class GroundingMetrics(_RunMetrics):
-    """Box IoU or point-in-box accuracy, counting every evaluated expression.
+    """Box IoU or point-in-box accuracy against one target per expression.
 
+    Only singleton predictions receive localization credit.
     Point containment includes the target box edges. It is a coarse proxy for
     target-mask containment and does not measure the object's extent.
     """
@@ -477,7 +478,7 @@ class GroundingMetrics(_RunMetrics):
         self._hits = np.zeros((len(self.names), len(self.thresholds)), dtype=np.int64)
         self._point_hits = np.zeros(len(self.names), dtype=np.int64)
         self._images: set[Path] = set()
-        self.status_counts = dict.fromkeys(("found", "not_found", "ambiguous"), 0)
+        self.prediction_counts = dict.fromkeys(("zero", "one", "many"), 0)
         self.dataset_metadata: dict[str, object] = {}
 
     def update(
@@ -497,30 +498,33 @@ class GroundingMetrics(_RunMetrics):
                 raise TypeError("GroundingMetrics requires GroundingResult outputs")
             if prediction.geometry != self.geometry:
                 raise ValueError("Grounding prediction geometry differs from metric geometry")
-            location = prediction.box if self.geometry == "box" else prediction.point
-            other = prediction.point if self.geometry == "box" else prediction.box
-            if prediction.status not in self.status_counts or other is not None or (
-                (prediction.status == "found") != (location is not None)
-            ):
-                raise ValueError("Invalid grounding status/geometry combination")
-            if self.geometry == "box" and location is not None:
+            if self.geometry == "box":
+                locations, other = prediction.boxes, prediction.points
+            else:
+                locations, other = prediction.points, prediction.boxes
+            if other:
+                raise ValueError("Grounding predictions may only contain the selected geometry")
+            count = len(locations)
+            if count and self.geometry == "box":
                 predicted = np.array([
-                    prediction.box.x1, prediction.box.y1, prediction.box.x2, prediction.box.y2,
+                    [item.x1, item.y1, item.x2, item.y2] for item in prediction.boxes
                 ], dtype=np.float64)
-                if not np.isfinite(predicted).all() or (predicted[2:] <= predicted[:2]).any():
+                if not np.isfinite(predicted).all() or (predicted[:, 2:] <= predicted[:, :2]).any():
                     raise ValueError("Grounding predictions require finite positive-area boxes")
-                iou = float(_box_iou(box[None, :], predicted[None, :])[0, 0])
-            elif self.geometry == "point" and location is not None:
-                point = np.array([location.x, location.y], dtype=np.float64)
+                if count == 1:
+                    iou = float(_box_iou(box[None, :], predicted)[0, 0])
+            elif count:
+                points = np.array([[item.x, item.y] for item in prediction.points], dtype=np.float64)
                 size = np.asarray(prediction.image_size, dtype=np.float64)
                 if (
-                    not np.isfinite(point).all() or size.shape != (2,)
+                    not np.isfinite(points).all() or size.shape != (2,)
                     or not np.isfinite(size).all() or (size <= 0).any()
-                    or (point < 0).any() or (point > size).any()
+                    or (points < 0).any() or (points > size).any()
                 ):
                     raise ValueError("Grounding predictions require finite points inside the image")
-                point_hit = bool((point >= box[:2]).all() and (point <= box[2:]).all())
-            self.status_counts[prediction.status] += 1
+                if count == 1:
+                    point_hit = bool((points >= box[:2]).all() and (points <= box[2:]).all())
+            self.prediction_counts[("zero", "one", "many")[min(count, 2)]] += 1
         self.support[index] += 1
         self._iou_sums[index] += iou
         self._hits[index] += iou >= np.asarray(self.thresholds)

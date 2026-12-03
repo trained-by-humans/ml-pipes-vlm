@@ -269,6 +269,7 @@ def test_shared_evaluation_preserves_task_variants_and_scoring(monkeypatch, tmp_
     assert type(task) is task_class
     if geometry:
         assert set(task._spec.schema["properties"]) == {"status", geometry}
+        assert task.single_target is True
     assert options == {"dataset": dataset, "cache_dir": tmp_path, **scoring}
 
 

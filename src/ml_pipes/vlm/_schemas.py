@@ -92,6 +92,16 @@ class _PointGrounding(_WireModel):
         return self
 
 
+class _MultiBoxGrounding(_WireModel):
+    model_config = ConfigDict(title="_Grounding")
+    boxes: list[_Box]
+
+
+class _MultiPointGrounding(_WireModel):
+    model_config = ConfigDict(title="_PointGrounding")
+    points: list[_Point]
+
+
 def _spec(model: type[BaseModel]) -> ResponseSpec:
     def validate(data: object) -> Mapping[str, object]:
         try:
@@ -141,10 +151,12 @@ def detection_spec(choices: Mapping[str, str]) -> ResponseSpec:
     return _spec(model)
 
 
-def grounding_spec(geometry: Literal["box", "point"] = "box") -> ResponseSpec:
-    if geometry not in ("box", "point"):
-        raise ValueError("geometry must be 'box' or 'point'")
-    return _spec(_PointGrounding if geometry == "point" else _Grounding)
+def grounding_spec(geometry: Literal["box", "point"], *, single_target: bool) -> ResponseSpec:
+    if geometry == "point":
+        return _spec(_PointGrounding if single_target else _MultiPointGrounding)
+    if geometry == "box":
+        return _spec(_Grounding if single_target else _MultiBoxGrounding)
+    raise ValueError("geometry must be 'box' or 'point'")
 
 
 def attributes_spec(attributes: Mapping[str, Mapping[str, str]]) -> ResponseSpec:

@@ -144,7 +144,8 @@ def main(argv: list[str] | None = None) -> int:
         "failures": metrics.failures,
         "dataset_counts": metrics.dataset_counts,
         "dataset_metadata": getattr(metrics, "dataset_metadata", {}),
-        "status_counts": getattr(metrics, "status_counts", {}),
+        **({"prediction_counts": metrics.prediction_counts} if hasattr(metrics, "prediction_counts")
+           else {"status_counts": getattr(metrics, "status_counts", {})}),
         "task": args.task, "task_config": task_settings, "model": args.model,
         "model_settings": {"temperature": 0.0, "max_tokens": args.max_tokens},
         "output_mode": "prompted", "retries": 0,

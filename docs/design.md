@@ -28,7 +28,7 @@ model family or prompt format.
 | ClassifyMultiLabel | Image, independently applicable labels, context | Zero or more labels |
 | Attributes | Image, named categorical properties and their choices | One allowed value per property |
 | Detect | Image, labels, context; find every matching instance | Collection of labeled boxes, possibly empty |
-| Ground | Image, target description, context; resolve one match | One location, absence, or ambiguity |
+| Ground | Image, one referring expression, context | A box or point per predicted match, possibly empty |
 | Verify | Image and statement | Verification decision |
 | Score | Image, assessment criterion, defined continuous scale | Value on that scale |
 | Count | Image and target | Nonnegative count |
@@ -81,7 +81,7 @@ result when the application needs its guarantees:
 | “What material is the chair?” | `Attributes` for an allowed categorical value |
 | “Which option is correct?” | `Classify` for exactly one choice |
 | “How many dogs?” | `Count` for a nonnegative integer |
-| “Where is the dog?” | `Ground` for coordinates and resolution status |
+| “Where is the dog?” | `Ground` for the locations of matching objects |
 | “What does the sign say?” | `ReadText` for transcription and layout |
 | “Is a dog present?” | `Verify` for a verification decision |
 
@@ -94,16 +94,24 @@ an answered outcome, distinct from an inability to answer or an execution failur
 
 ### Detection vs grounding
 
-Detection requests every matching instance. Grounding resolves one target and
-reports ambiguity when several matches remain without a selection rule.
-Descriptions can include attributes or relationships in either task; descriptive
-language alone does not distinguish them.
+Detection requests every matching instance from a supplied label vocabulary and
+returns labeled boxes. Grounding returns locations for instances selected by one
+referring expression. Descriptions can include attributes or relationships
+in either task; descriptive language and result count alone do not distinguish
+them.
 
-For example, finding every person wearing a black backpack is detection.
-Locating the leftmost such person is grounding. Finding only one actual match
-does not change an exhaustive request into a single-target request. Overlapping
-instances are valid, and ambiguity is a meaningful outcome rather than an
-execution failure.
+Finding all people wearing black backpacks can use either contract. Locating
+“the two leftmost people” or “the person and the suitcase beside them” naturally
+uses grounding without requiring a label assignment for each object. Return one
+location per instance rather than a box enclosing the group. Overlapping
+instances are valid.
+
+**Design direction:** resolve one unique target by default. Absence and
+ambiguity return an empty collection in that mode. With expression-driven
+counts, “the two leftmost people” can return both locations, and multiple
+matches for “the red cup” give the application candidates to review. For
+expressions that describe zero or more objects, see the
+[GREx paper](https://arxiv.org/html/2601.05244v1) and gRefCOCO evaluation.
 
 ## Task configuration
 
@@ -116,8 +124,7 @@ execution failure.
 **Design direction:** allow stable defaults and explicit request-specific task
 inputs. Overrides must not mutate shared configuration, so independent calls
 remain isolated. Missing required inputs should fail before model execution.
-Context should clarify intended meaning without silently changing the task's
-cardinality or result contract.
+Context can clarify intended meaning within the task's result contract.
 
 ## Geometry and coordinates
 
@@ -130,9 +137,8 @@ how it is encoded. These are separate choices.
 | Interior point | Compact location for referring or interaction tasks | Does not describe extent; needs a defined rule for acceptable placement |
 | Mask | Describes detailed object extent | Larger output; requires a segmentation-capable execution path |
 
-**Design direction:** let grounding request a box or an interior point without
-changing its single-target semantics. Treat masks as a separate segmentation
-contract. Absence and ambiguity carry no invented geometry.
+**Design direction:** let grounding request a box or an interior point per
+matching instance. Treat masks as a separate segmentation contract.
 
 | Model-facing coordinate convention | Advantages | Tradeoffs |
 |---|---|---|
@@ -240,8 +246,8 @@ establishes software behavior; it does not establish model proficiency.
 - Choose metrics that match the task: categorical accuracy, detection
   precision and recall, localization quality, or retrieval performance.
 - Evaluate points and boxes according to their different spatial meanings.
-- Include absence, ambiguity, and multiple matches in localization evaluation;
-  measure exhaustive detection separately from single-target resolution.
+- Include absence, ambiguity, and plural referents in localization evaluation;
+  distinguish detection, single-target localization, and complete-set resolution.
 - Record failures, latency, cost, and correction attempts alongside quality.
 - Treat probability calibration as a separate claim requiring evidence.
 

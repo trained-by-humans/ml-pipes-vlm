@@ -61,7 +61,7 @@ when directories move. Prepared datasets are cached in
 Select the first `samples_per_task` eligible rows in each default loader's
 source order, with no shuffle or prediction-based filtering. The local seed
 controls model setup; selection is an ordered prefix and has no sampling seed.
-Both grounding modes use exactly the same expressions. The published runs
+Box and point grounding use exactly the same expressions. The published runs
 use 100 samples for each of seven variants, or 700 evaluated task samples per
 run, with repeated images possible within and across tasks.
 
@@ -78,7 +78,8 @@ run, with repeated images possible within and across tasks.
 Task settings use library defaults, with shared benchmark settings defined in
 [`setup/task-specs/`](setup/task-specs/). Dataset vocabularies
 provide classification/detection labels and attribute choices. Grounding
-receives each expression, and Answer receives each question. Caption scoring
+receives each expression. The grounding task specs set `single_target: true`
+for RefCOCOg's one-target annotations. Answer receives each question. Caption scoring
 uses the `tokenizer_version` in `describe.json` (Stanford PTBTokenizer 3.4.1
 with its pinned SHA-256); detection uses `match_iou` in `detect.json` (`0.5`).
 CIDEr document frequencies are computed over the selected images. Detailed metric and

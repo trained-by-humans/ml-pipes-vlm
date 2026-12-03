@@ -20,7 +20,8 @@ cp examples/image_tasks.json /tmp/vlm-tasks.json
 
 Or pass your own `--config /path/to/tasks.json`. Settings match the
 [task constructor options](../docs/reference.md#operators); for example,
-`Ground` accepts `geometry="point"` for direct point output.
+`Ground` returns `boxes` by default or `points` with `geometry="point"`, with
+one location per predicted match.
 `Describe` accepts optional `context` for focus and detail. `Answer` needs a
 `question` in the configuration because these runners pass an image to each task.
 

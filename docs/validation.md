@@ -94,9 +94,11 @@ failure counts and rates combine all categories. See the
 [response error guide](model-backends.md#response-errors) for category rules
 and handling, and the [API reference](reference.md#errors) for error types.
 
-Grounding `not_found` and `ambiguous` responses score zero against a positive
-target. Each referring expression is evaluated independently, even when several
-expressions use the same image.
+Each grounding expression has one annotated target. Only a prediction with
+exactly one location receives localization credit. Empty and multiple predictions
+score zero. Reports count valid responses with `zero`, `one`, or `many` locations
+in `prediction_counts`. Execution and response failures appear in `failures`.
+Each expression is evaluated independently, even when expressions share an image.
 
 ## Run validation
 

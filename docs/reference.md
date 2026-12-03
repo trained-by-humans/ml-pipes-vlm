@@ -15,12 +15,15 @@ Import from `ml_pipes.vlm`. `model` must be a callable `ModelBackend`, normally
 | `Classify(model, labels=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, LabelChoices]` | `ClassificationResult` with exactly one allowed label |
 | `ClassifyMultiLabel(model, labels, *, context=None)` | `ImageInput` | `ClassificationResult` with zero or more distinct allowed labels |
 | `Detect(model, labels=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, LabelChoices]` | `DetectionResult`; empty detections are valid |
-| `Ground(model, target=None, *, context=None, geometry="box")` | `ImageInput` or `tuple[ImageInput, str]` | `GroundingResult` |
+| `Ground(model, target=None, *, context=None, geometry="box", single_target=True)` | `ImageInput` or `tuple[ImageInput, str]` | `GroundingResult` |
 | `Attributes(model, attributes=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, AttributeChoices]` | `AttributePredictionResult` with exactly one allowed value per attribute |
 | `Describe(model, *, context=None)` | `ImageInput` | `DescriptionResult` with one factual natural-language description |
 | `Answer(model, question=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, str]` | `AnswerResult` with an answer or an unanswerable outcome |
 
 Ground's `geometry` constructor setting accepts `"box"` (default) or `"point"`.
+`single_target=True` returns one location when the model resolves a unique
+match and an empty tuple for absence or ambiguity. With `single_target=False`,
+the expression guides how many locations to return.
 
 ## Task inputs
 
@@ -86,7 +89,7 @@ Import from `ml_pipes.vlm`. All result types are frozen dataclasses.
 | `ClassificationResult` | `labels: tuple[str, ...]`; `scores: Mapping[str, float]` or `None` (default) |
 | `Detection` | `label: str`; `box: BoundingBox`; `score: float` or `None` (default) |
 | `DetectionResult` | `detections: tuple[Detection, ...]`; `image_size: tuple[int, int]` |
-| `GroundingResult` | `status`: `"found"`, `"not_found"`, or `"ambiguous"`; `box: BoundingBox` or `None`; `image_size: tuple[int, int]`; `geometry`: `"box"` (default) or `"point"`; `point: Point` or `None` (default) |
+| `GroundingResult` | `boxes: tuple[BoundingBox, ...]`, `points: tuple[Point, ...]` (default `()`); `image_size: tuple[int, int]`; `geometry`: `"box"` (default) or `"point"` |
 | `AttributePredictionResult` | `attributes: Mapping[str, str]` |
 | `DescriptionResult` | `description: str`; nonempty, non-whitespace text |
 | `AnswerResult` | `status`: `"answered"` or `"unanswerable"`; `answer: str` or `None` in case of `unanswerable` |
@@ -104,8 +107,8 @@ All task results have an optional `usage` object with these fields:
 See [usage](tasks.md#usage) for accounting and cost semantics.
 
 Task results use original-image pixels and `image_size=(width, height)`.
-Found grounding results contain only the selected geometry; other statuses have
-`box=None` and `point=None`. Current tasks leave scores unset.
+Only the selected grounding collection can contain locations. An empty
+collection means no matches were predicted. Current tasks leave scores unset.
 
 ## Model integration
 
@@ -251,7 +254,7 @@ Import from `ml_pipes.vlm.validation`.
 |---|---|
 | `ClassificationMetrics(names)` | `top1`, `confusion_matrix`; result key `accuracy_top1` |
 | `DetectionMetrics(names, match_iou=0.5)` | `precision`, `recall`, `f1`, `tp`, `fp`, `fn`, `match_iou` |
-| `GroundingMetrics(names, *, geometry="box")` | `unique_images`, `status_counts`, `support`; box result keys `accuracy_iou_0.5`, `accuracy_iou_0.75`, `accuracy_iou_0.9`, `mean_iou`; point result key `point_in_box_accuracy` |
+| `GroundingMetrics(names, *, geometry="box")` | `unique_images`, `prediction_counts`, `support`; box result keys `accuracy_iou_0.5`, `accuracy_iou_0.75`, `accuracy_iou_0.9`, `mean_iou`; point result key `point_in_box_accuracy` |
 | `AttributesMetrics(attributes)` | `accuracy`, `mean_attribute_accuracy`, `macro_f1`, `attribute_decisions`, `unique_images`, `attributes`, `confusion_matrices` |
 | `AnswerMetrics()` | `vqa_accuracy` (0–1), `unique_images`, `status_counts`; `names` contains answer-type reporting groups |
 | `DescribeMetrics(*, tokenizer_version="3.4.1", cache_dir=None)` | `cider`, `bleu_1`–`bleu_4`, `rouge_l`, `unique_images`, `reference_captions`; `names=()` |

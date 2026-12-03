@@ -76,11 +76,10 @@ class DetectionResult:
 
 @dataclass(frozen=True)
 class GroundingResult:
-    status: Literal["found", "not_found", "ambiguous"]
-    box: BoundingBox | None
+    boxes: tuple[BoundingBox, ...]
     image_size: tuple[int, int]
     geometry: Literal["box", "point"] = "box"
-    point: Point | None = None
+    points: tuple[Point, ...] = ()
     usage: Usage | None = field(default=None, kw_only=True, compare=False)
 
 

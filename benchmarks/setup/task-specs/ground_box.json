@@ -1,5 +1,5 @@
 {
-  "revision": 1,
+  "revision": 2,
   "order": 3,
   "dataset": "refcocog",
   "operator": "Ground",
@@ -24,5 +24,6 @@
   ],
   "primary_metric": "accuracy_iou_0.5",
   "chart_metric_label": "Acc@0.5",
-  "geometry": "box"
+  "geometry": "box",
+  "single_target": true
 }

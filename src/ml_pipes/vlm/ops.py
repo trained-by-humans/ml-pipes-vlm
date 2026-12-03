@@ -325,31 +325,52 @@ class Detect(_Task):
 
 @Operator
 class Ground(_Task):
-    """Resolve a target supplied at construction or when calling the task."""
+    """Locate instances matching a target supplied at construction or per call."""
 
     def __init__(
         self, model: ModelBackend, target: str | None = None, *, context: str | None = None,
-        geometry: Literal["box", "point"] = "box",
+        geometry: Literal["box", "point"] = "box", single_target: bool = True,
     ) -> None:
         self._configure(model, context)
         self.target = None if target is None else _text(target, "target")
-        self._spec = grounding_spec(geometry)
+        if not isinstance(single_target, bool):
+            raise ValueError("single_target must be a boolean")
+        self._spec = grounding_spec(geometry, single_target=single_target)
         self.geometry = geometry
-        location = "box" if geometry == "box" else "point"
-        coordinates = _GEOMETRY if geometry == "box" else (
-            "Predict one point inside the target, preferably near the center of its visible "
-            "body (the visible torso for a person). Predict the point directly from the image "
-            "and description. Use finite x and y normalized to [0, 1] relative to the whole "
-            "input image. The origin is top-left; x increases rightward and y downward. "
-            "Do not use pixels or a 0..1000 scale."
-        )
-        self._instruction = (
-            "Resolve exactly one target in the image using the target description "
-            f"and context. Return found with one {location} when uniquely resolved, "
-            f"not_found with {location}=null when absent, or ambiguous with {location}=null "
-            "when several plausible matches remain. Do not arbitrarily pick one. "
-            + coordinates
-        )
+        self.single_target = single_target
+        if geometry == "box":
+            coordinates = _GEOMETRY
+        else:
+            placement = (
+                "Predict one point inside the target, preferably near the center of its visible "
+                "body (the visible torso for a person). Predict the point directly from the image "
+                if single_target else
+                "Place each point inside its instance, preferably near the center of its visible "
+                "body (the visible torso for a person). Predict points directly from the image "
+            )
+            coordinates = placement + (
+                "and description. Use finite x and y normalized to [0, 1] relative to the whole "
+                "input image. The origin is top-left; x increases rightward and y downward. "
+                "Do not use pixels or a 0..1000 scale."
+            )
+        if single_target:
+            selection = (
+                "Resolve exactly one target in the image using the target description "
+                f"and context. Return found with one {geometry} when uniquely resolved, "
+                f"not_found with {geometry}=null when absent, or ambiguous with {geometry}=null "
+                "when several plausible matches remain. Do not arbitrarily pick one. "
+            )
+        else:
+            field = "boxes" if geometry == "box" else "points"
+            selection = (
+                "Locate the instances matching the target description and context. "
+                "Honor selection rules such as a specified count or position. "
+                "If several instances match and the only clue to pick one is singular wording, "
+                "return all matching instances. "
+                f"Return one {geometry} per instance in the {field} list. Use an empty list if none match. "
+                "Different instances may overlap. "
+            )
+        self._instruction = selection + coordinates
 
     @overload
     def __call__(self, image: ImageInput) -> GroundingResult: ...
@@ -373,13 +394,15 @@ class Ground(_Task):
         data = response.data
         box = data.get("box")
         point = data.get("point")
+        boxes = (box,) if box is not None else data.get("boxes", ())
+        points = (point,) if point is not None else data.get("points", ())
         return GroundingResult(
-            status=data["status"],
-            box=None if box is None else _pixel_box(box, image),
+            boxes=tuple(_pixel_box(box, image) for box in boxes),
             image_size=image.size,
             geometry=self.geometry,
-            point=None if point is None else Point(
-                point["x"] * image.size[0], point["y"] * image.size[1],
+            points=tuple(
+                Point(point["x"] * image.width, point["y"] * image.height)
+                for point in points
             ),
             usage=response.usage,
         )
