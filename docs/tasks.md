@@ -89,17 +89,17 @@ points = task("image.jpg").points
 Points are requested near the visible body center (the torso for people).
 See the [geometry comparison](design.md#geometry-and-coordinates).
 
-By default, `Ground` asks for one location when the target can be resolved
-uniquely. An absent or ambiguous target yields an empty tuple. To let the
-expression determine how many objects to locate, use `single_target=False`.
+By default, the expression determines how many objects `Ground` asks the
+model to locate.
 
 ```python
-task = Ground(backend, single_target=False)
+task = Ground(backend)
 boxes = task(("image.jpg", "the two people on the right")).boxes
 ```
 
-If “the red cup” yields two boxes in this mode, the application can use both
-to ask for clarification.
+If “the red cup” yields two boxes, the application can use both to ask for
+clarification. Use `single_target=True` for requests that expect one unique
+location. An absent or ambiguous target yields an empty tuple in that mode.
 
 ## Attribute choices
 

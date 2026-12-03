@@ -127,7 +127,7 @@ def test_hf_grounding_rows_use_expression_and_pixel_xyxy(image):
     dataset = datasets.Dataset.from_dict({"image": [image], "text": ["the dog"], "label": [0], "bbox": [[30, 15, 90, 45]]},
         features=datasets.Features({"image": datasets.Image(), "text": datasets.Value("string"),
             "label": datasets.ClassLabel(names=["dog"]), "bbox": datasets.List(datasets.Value("float64"), length=4)}))
-    backend = Backend({"status": "found", "box": {"x1": .25, "y1": .25, "x2": .75, "y2": .75}})
+    backend = Backend({"boxes": [{"x1": .25, "y1": .25, "x2": .75, "y2": .75}]})
     metrics = Ground(backend, "stored default").val(dataset=dataset, verbose=False)
     assert metrics.mean_iou == 1 and 'Target: "the dog"' in backend.calls[0].instruction
 

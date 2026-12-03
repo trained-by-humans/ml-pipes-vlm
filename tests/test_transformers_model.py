@@ -82,7 +82,7 @@ def test_all_tasks_receive_schema_and_rgb_image_with_fresh_history(adapter, imag
     outputs = [
         {"labels": ["clean"]}, {"labels": ["clean", "intact"]},
         {"detections": [{"label": "window", "box": {"x1": .1, "y1": .2, "x2": .8, "y2": .9}}]},
-        {"status": "found", "box": {"x1": .1, "y1": .2, "x2": .8, "y2": .9}},
+        {"boxes": [{"x1": .1, "y1": .2, "x2": .8, "y2": .9}]},
         {"attributes": {"state": "clean"}},
         {"description": "A clean window."},
         {"status": "answered", "answer": "clean"},
@@ -197,7 +197,7 @@ def test_cli_continues_after_invalid_task_and_saves_causes(adapter, tmp_path, mo
     config = tmp_path / "tasks.json"
     config.write_text(json.dumps({"classify": {"labels": ["clean", "dirty"]},
                                   "ground": {"target": "the window"}}))
-    backend, processor = adapter(['{"labels": ["unknown"]}', '{"status": "not_found", "box": null}'])
+    backend, processor = adapter(['{"labels": ["unknown"]}', '{"boxes": []}'])
     loads = []
 
     def create(args):

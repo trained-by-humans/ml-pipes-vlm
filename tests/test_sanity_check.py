@@ -41,7 +41,7 @@ def test_tasks_with_synthetic_responses() -> None:
         Classify(backend, ["clean", "dirty"], context="Assess window cleanliness."),
         ClassifyMultiLabel(backend, ["scratched", "cracked", "stained"]),
         Detect(backend, ["window"]),
-        Ground(backend, "the window", single_target=False),
+        Ground(backend, "the window"),
         Attributes(backend, {
             "condition": ["healthy", "damaged"], "color": ["blue", "red"],
         }),
