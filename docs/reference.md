@@ -15,15 +15,15 @@ Import from `ml_pipes.vlm`. `model` must be a callable `ModelBackend`, normally
 | `Classify(model, labels=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, LabelChoices]` | `ClassificationResult` with exactly one allowed label |
 | `ClassifyMultiLabel(model, labels, *, context=None)` | `ImageInput` | `ClassificationResult` with zero or more distinct allowed labels |
 | `Detect(model, labels=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, LabelChoices]` | `DetectionResult`; empty detections are valid |
-| `Ground(model, target=None, *, context=None, geometry="box", single_target=True)` | `ImageInput` or `tuple[ImageInput, str]` | `GroundingResult` |
+| `Ground(model, target=None, *, context=None, geometry="box", single_target=False)` | `ImageInput` or `tuple[ImageInput, str]` | `GroundingResult` |
 | `Attributes(model, attributes=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, AttributeChoices]` | `AttributePredictionResult` with exactly one allowed value per attribute |
 | `Describe(model, *, context=None)` | `ImageInput` | `DescriptionResult` with one factual natural-language description |
 | `Answer(model, question=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, str]` | `AnswerResult` with an answer or an unanswerable outcome |
 
 Ground's `geometry` constructor setting accepts `"box"` (default) or `"point"`.
+By default, the expression guides how many locations to return.
 `single_target=True` returns one location when the model resolves a unique
-match and an empty tuple for absence or ambiguity. With `single_target=False`,
-the expression guides how many locations to return.
+match and an empty tuple for absence or ambiguity.
 
 ## Task inputs
 

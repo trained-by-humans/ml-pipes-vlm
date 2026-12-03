@@ -329,7 +329,7 @@ class Ground(_Task):
 
     def __init__(
         self, model: ModelBackend, target: str | None = None, *, context: str | None = None,
-        geometry: Literal["box", "point"] = "box", single_target: bool = True,
+        geometry: Literal["box", "point"] = "box", single_target: bool = False,
     ) -> None:
         self._configure(model, context)
         self.target = None if target is None else _text(target, "target")

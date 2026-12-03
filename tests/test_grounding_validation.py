@@ -59,7 +59,7 @@ class Backend:
         return ModelResponse(response)
 
 
-FOUND = {"status": "found", "box": {"x1": .25, "y1": .25, "x2": .75, "y2": .75}}
+FOUND = {"boxes": [{"x1": .25, "y1": .25, "x2": .75, "y2": .75}]}
 POINT_FOUND = {"status": "found", "point": {"x": .5, "y": .5}}
 MULTIPLE_POINTS = {"points": [{"x": .5, "y": .5}, {"x": .75, "y": .25}]}
 
@@ -113,7 +113,7 @@ def test_point_grounding_outputs_pixels_and_preserves_target_state(default, sing
 def test_point_schema_rejects_invalid_responses(data):
     image = ImagePayload(np.zeros((60, 120, 3), np.uint8))
     with pytest.raises(InvalidModelResponseError):
-        Ground(Backend(data), "animal", geometry="point")(image)
+        Ground(Backend(data), "animal", geometry="point", single_target=True)(image)
 
 
 @pytest.mark.parametrize("geometry", [None, "points", "polygon", 1, []])
@@ -162,7 +162,7 @@ def test_point_validation_counts_matches_failures_and_repeated_images(tmp_path):
         {"points": [POINT_FOUND["point"]]}, {"points": []}, MULTIPLE_POINTS, ModelExecutionError("offline"),
         {"points": [{"x": 0, "y": 0}]},
     )
-    task = Ground(backend, geometry="point", single_target=False)
+    task = Ground(backend, geometry="point")
     metrics = task.val(dataset=load_refcoco(annotations, images), verbose=False)
     assert metrics.results_dict == {
         "samples": 5, "failures": 1, "failure_rate": .2,
@@ -182,7 +182,7 @@ def test_point_validation_example_selects_metrics_from_task_config(tmp_path, mon
     from examples import run_validation
 
     annotations, images, _, _ = grounding_data(tmp_path)
-    monkeypatch.setattr(run_validation, "create_backend", lambda args: Backend(POINT_FOUND))
+    monkeypatch.setattr(run_validation, "create_backend", lambda args: Backend({"points": [POINT_FOUND["point"]]}))
     config = tmp_path / "point.json"
     config.write_text(json.dumps({"ground": {"geometry": "point"}}))
     assert run_validation.main([
@@ -212,11 +212,11 @@ def test_loader_preserves_expression_order_sparse_ids_and_original_pixels(tmp_pa
 def test_box_validation_counts_matches_and_failures_in_score_denominators(tmp_path):
     annotations, images, _, _ = grounding_data(tmp_path, count=5)
     backend = Backend(
-        {"boxes": [FOUND["box"]]}, {"boxes": []},
-        {"boxes": [FOUND["box"], {"x1": 0, "y1": 0, "x2": .1, "y2": .1}]},
+        FOUND, {"boxes": []},
+        {"boxes": [*FOUND["boxes"], {"x1": 0, "y1": 0, "x2": .1, "y2": .1}]},
         ModelExecutionError("unavailable"), InvalidModelResponseError("bad JSON"),
     )
-    task = Ground(backend, "unused default", context="Resolve the whole animal.", single_target=False)
+    task = Ground(backend, "unused default", context="Resolve the whole animal.")
     metrics = task.val(dataset=load_refcoco(annotations, images), verbose=False)
     assert isinstance(metrics, GroundingMetrics)
     assert task.metrics is metrics
@@ -471,7 +471,7 @@ class BlockOptional(importlib.abc.MetaPathFinder):
             raise ImportError('blocked optional dependency: ' + fullname)
 sys.meta_path.insert(0, BlockOptional())
 from ml_pipes.vlm import Ground, ModelResponse
-task = Ground(lambda request: ModelResponse({'status': 'not_found', 'box': None}))
+task = Ground(lambda request: ModelResponse({'boxes': []}))
 import cv2
 from types import SimpleNamespace
 import json

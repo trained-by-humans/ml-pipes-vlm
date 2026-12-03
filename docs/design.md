@@ -106,11 +106,11 @@ uses grounding without requiring a label assignment for each object. Return one
 location per instance rather than a box enclosing the group. Overlapping
 instances are valid.
 
-**Design direction:** resolve one unique target by default. Absence and
-ambiguity return an empty collection in that mode. With expression-driven
-counts, “the two leftmost people” can return both locations, and multiple
-matches for “the red cup” give the application candidates to review. For
-expressions that describe zero or more objects, see the
+**Design direction:** let the expression determine how many targets to locate.
+“The two leftmost people” can return both locations, and multiple matches for
+“the red cup” give the application candidates to review. Offer an explicit
+single-target mode for requests that expect one unique match. For expressions
+that describe zero or more objects, see the
 [GREx paper](https://arxiv.org/html/2601.05244v1) and gRefCOCO evaluation.
 
 ## Task configuration

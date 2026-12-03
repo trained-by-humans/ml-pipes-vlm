@@ -73,10 +73,10 @@ def backend_for(*responses, retries=0, output_mode="prompted"):
         {"label": "window", "box": {"x1": 0.1, "y1": 0.2, "x2": 0.6, "y2": 0.8}},
     ]}),
     (lambda b: Ground(b, "window"), {
-        "status": "found", "box": {"x1": 0.1, "y1": 0.2, "x2": 0.6, "y2": 0.8},
+        "boxes": [{"x1": 0.1, "y1": 0.2, "x2": 0.6, "y2": 0.8}],
     }),
     (lambda b: Ground(b, "window", geometry="point"), {
-        "status": "found", "point": {"x": 0.25, "y": 0.5},
+        "points": [{"x": 0.25, "y": 0.5}],
     }),
     (lambda b: Attributes(b, {"color": ["red"]}), {"attributes": {"color": "red"}}),
     (lambda b: Describe(b), {"description": "A red chair."}),
@@ -115,7 +115,7 @@ def test_paths_work_with_per_call_settings(tmp_path, image, path_type, configure
         input_type = tuple[path_type, dict[str, str]]
     elif kind == "ground":
         backend, _ = backend_for({
-            "status": "found", "box": {"x1": 0, "y1": 0, "x2": 0.5, "y2": 1},
+            "boxes": [{"x1": 0, "y1": 0, "x2": 0.5, "y2": 1}],
         })
         task = Ground(backend, "old target" if configured else None)
         settings = "the window"
@@ -331,7 +331,7 @@ def test_ground_returns_matching_boxes_in_pixels(image, count):
             {"x1": 0.2, "y1": 0.3, "x2": 0.8, "y2": 0.9},
         ][:count],
     })
-    assert Ground(backend, "the red window", single_target=False)(image) == GroundingResult(
+    assert Ground(backend, "the red window")(image) == GroundingResult(
         (BoundingBox(20, 20, 120, 80), BoundingBox(40, 30, 160, 90))[:count],
         (200, 100),
     )
@@ -349,7 +349,7 @@ def test_ground_call_targets_do_not_change_configuration(image, default):
             "status": "found", "box": {"x1": 0, "y1": 0, "x2": 0.5, "y2": 1},
         })
 
-    task = Ground(backend, default, context="Resolve a whole window.")
+    task = Ground(backend, default, context="Resolve a whole window.", single_target=True)
     instruction = task._instruction
     targets = ["the right window", "the upper window", "the middle window"]
     assert task((image, targets[0])).boxes == (BoundingBox(0, 0, 100, 100),)
@@ -376,7 +376,7 @@ def test_ground_call_targets_do_not_change_configuration(image, default):
 
 @pytest.mark.parametrize("target", ["", " ", 42])
 def test_ground_invalid_call_target_fails_before_inference(image, target):
-    backend, calls = backend_for({"status": "not_found", "box": None})
+    backend, calls = backend_for({"boxes": []})
     task = Ground(backend, "the window")
     with pytest.raises(ValueError, match="target"):
         task((image, target))
@@ -385,7 +385,7 @@ def test_ground_invalid_call_target_fails_before_inference(image, target):
 
 @pytest.mark.parametrize("target", ["", " ", 42])
 def test_ground_invalid_constructor_target_fails_before_inference(target):
-    backend, calls = backend_for({"status": "not_found", "box": None})
+    backend, calls = backend_for({"boxes": []})
     with pytest.raises(ValueError, match="target"):
         Ground(backend, target)
     assert calls == []
@@ -393,14 +393,14 @@ def test_ground_invalid_constructor_target_fails_before_inference(target):
 
 @pytest.mark.parametrize("single_target", [None, 1, "false"])
 def test_ground_rejects_nonboolean_single_target(single_target):
-    backend, calls = backend_for({"status": "not_found", "box": None})
+    backend, calls = backend_for({"boxes": []})
     with pytest.raises(ValueError, match="single_target must be a boolean"):
         Ground(backend, "the window", single_target=single_target)
     assert calls == []
 
 
 def test_ground_tuple_requires_an_explicit_string_target(image):
-    backend, calls = backend_for({"status": "not_found", "box": None})
+    backend, calls = backend_for({"boxes": []})
     assert Ground(backend, "the cat")(image=image).boxes == ()
     with pytest.raises(ValueError, match="requires a target"):
         Ground(backend)((image, None))
@@ -410,7 +410,7 @@ def test_ground_tuple_requires_an_explicit_string_target(image):
 
 
 def test_ground_default_target_in_pipeline(image):
-    backend, _ = backend_for({"status": "not_found", "box": None})
+    backend, _ = backend_for({"boxes": []})
     pipeline = Pipeline([Ground(backend, "the cat")])
     contract = pipeline.validate(strict=True)
     assert contract.input_type == ImageInput | tuple[ImageInput, str]
@@ -423,7 +423,7 @@ def test_ground_default_target_in_pipeline(image):
 
 @pytest.mark.parametrize("default", [None, "the left window"])
 def test_ground_dynamic_target_in_pipeline(image, default):
-    backend, calls = backend_for({"status": "not_found", "box": None})
+    backend, calls = backend_for({"boxes": []})
 
     def supply_target(image: ImagePayload) -> tuple[ImagePayload, str]:
         return image, "the right window"
@@ -437,7 +437,7 @@ def test_ground_dynamic_target_in_pipeline(image, default):
 
 
 def test_ground_without_default_requires_target_in_pipeline(image):
-    backend, calls = backend_for({"status": "not_found", "box": None})
+    backend, calls = backend_for({"boxes": []})
     pipeline = Pipeline([Ground(backend)])
     contract = pipeline.validate(strict=True)
     assert contract.input_type == tuple[ImageInput, str]
@@ -461,7 +461,7 @@ def test_ground_without_default_requires_target_in_pipeline(image):
 def test_ground_box_schema_requires_only_a_box_array(image, data):
     backend, _ = backend_for(data)
     with pytest.raises(ResponseSchemaError):
-        Ground(backend, "window", single_target=False)(image)
+        Ground(backend, "window")(image)
 
 
 @pytest.mark.parametrize(("data", "error"), [
@@ -474,7 +474,7 @@ def test_ground_box_schema_requires_only_a_box_array(image, data):
 def test_single_target_ground_requires_a_box_consistent_with_status(image, data, error):
     backend, _ = backend_for(data)
     with pytest.raises(error):
-        Ground(backend, "window")(image)
+        Ground(backend, "window", single_target=True)(image)
 
 
 @pytest.mark.parametrize("geometry", ["box", "point"])
@@ -757,17 +757,17 @@ def test_syntax_errors_preserve_parse_details(image, mode):
     (lambda b: Classify(b, ["clean"]), {"labels": ["clean"], "extra": True}, ResponseSchemaError, "extra"),
     (lambda b: Classify(b, ["clean"]), {"labels": ["unknown"]}, ResponseConstraintError, "labels.0"),
     (lambda b: ClassifyMultiLabel(b, ["clean", "dirty"]), {"labels": ["clean", "clean"]}, ResponseConstraintError, "unique"),
-    (lambda b: Ground(b, "chair", geometry="point", single_target=False),
+    (lambda b: Ground(b, "chair", geometry="point"),
      {"points": [{"x": 0.5, "y": 0.5}, {"x": [0.55, 0.24], "y": 0.5}]},
      ResponseSchemaError, r"points\.1\.x"),
-    (lambda b: Ground(b, "chair", geometry="point"),
+    (lambda b: Ground(b, "chair", geometry="point", single_target=True),
      {"status": "found", "point": {"x": "0.5", "y": 0.5}}, ResponseSchemaError, r"point\.x"),
-    (lambda b: Ground(b, "chair", geometry="point"),
+    (lambda b: Ground(b, "chair", geometry="point", single_target=True),
      {"status": "found", "point": {"x": 2, "y": 0.5}}, ResponseConstraintError, r"point\.x"),
-    (lambda b: Ground(b, "chair", single_target=False),
+    (lambda b: Ground(b, "chair"),
      {"boxes": [{"x1": 0, "y1": 0, "x2": 1, "y2": 1}, {"x1": 0, "y1": 0, "x2": 0, "y2": 0}]},
      ResponseConstraintError, r"(?s)boxes\.1.*Boxes require"),
-    (lambda b: Ground(b, "chair"), {"status": "found", "box": {"x1": 0, "y1": 0, "x2": 0, "y2": 0}},
+    (lambda b: Ground(b, "chair", single_target=True), {"status": "found", "box": {"x1": 0, "y1": 0, "x2": 0, "y2": 0}},
      ResponseConstraintError, r"(?s)box.*Boxes require"),
     (lambda b: Describe(b), {"description": " \n"}, ResponseConstraintError, "nonempty"),
     (lambda b: Describe(b), {"description": ""}, ResponseConstraintError, "at least 1"),
@@ -906,8 +906,8 @@ def test_backend_preserves_pydantic_ai_price_estimates(image):
     (lambda b: Classify(b, ["clean"]), {"labels": ["clean"]}),
     (lambda b: ClassifyMultiLabel(b, ["clean"]), {"labels": []}),
     (lambda b: Detect(b, ["window"]), {"detections": []}),
-    (lambda b: Ground(b, "window"), {"status": "not_found", "box": None}),
-    (lambda b: Ground(b, "window", geometry="point"), {"status": "not_found", "point": None}),
+    (lambda b: Ground(b, "window"), {"boxes": []}),
+    (lambda b: Ground(b, "window", geometry="point"), {"points": []}),
     (lambda b: Attributes(b, {"color": ["red"]}), {"attributes": {"color": "red"}}),
     (lambda b: Describe(b), {"description": "A red chair."}),
     (lambda b: Answer(b, "What color?"), {"status": "answered", "answer": "red"}),
@@ -924,7 +924,7 @@ def test_task_results_preserve_optional_backend_usage(image, task, payload, usag
     (lambda b: Classify(b, ["clean"]), {"labels": ["clean"]}, ClassificationResult),
     (lambda b: ClassifyMultiLabel(b, ["clean"]), {"labels": []}, ClassificationResult),
     (lambda b: Detect(b, ["window"]), {"detections": []}, DetectionResult),
-    (lambda b: Ground(b, "window"), {"status": "not_found", "box": None}, GroundingResult),
+    (lambda b: Ground(b, "window"), {"boxes": []}, GroundingResult),
     (lambda b: Attributes(b, {"color": ["red"]}),
      {"attributes": {"color": "red"}}, AttributePredictionResult),
     (lambda b: Describe(b), {"description": "A red chair."}, DescriptionResult),

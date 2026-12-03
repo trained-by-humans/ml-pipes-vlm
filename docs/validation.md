@@ -213,10 +213,11 @@ Its pooled precision/recall/F1 is distinct from official COCO evaluation.
 
 ### Ground: RefCOCOg
 
-The task's geometry selects point-in-box or box-IoU scoring:
+The task's geometry selects point-in-box or box-IoU scoring. Use
+`single_target=True` for RefCOCOg's single-target expressions.
 
 ```python
-task = Ground(backend, geometry="point", context="Locate the described object.")
+task = Ground(backend, geometry="point", context="Locate the described object.", single_target=True)
 metrics = task.val(max_samples=100)
 print(metrics.results_dict["point_in_box_accuracy"])
 ```

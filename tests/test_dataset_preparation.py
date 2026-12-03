@@ -327,7 +327,8 @@ def test_exported_grounding_dataset_keeps_images_when_source_cache_is_removed(tm
     restored = hf.load_from_disk(destination)
     assert restored.features['label'].names == ['cat']
     np.testing.assert_array_equal(restored[0]['image'], expected)
-    metrics = Ground(lambda request: ModelResponse({'status': 'not_found', 'box': None})).val(dataset=restored, verbose=False)
+    metrics = Ground(lambda request: ModelResponse({'boxes': []})).val(dataset=restored, verbose=False)
+    assert metrics.failure_rate == 0
     assert metrics.seen == 1 and metrics.dataset_metadata['dataset_name'] == 'refcocog'
 
 
@@ -363,8 +364,8 @@ def test_invalid_requests_fail_before_download(tmp_path, http, loader, settings)
 @pytest.mark.parametrize('geometry', ['box', 'point'])
 def test_ground_val_loads_default_hf_dataset_and_reports_evaluated_counts(tmp_path, http, geometry):
     ground_source(http)
-    response = {'status': 'found', 'point': {'x': .5, 'y': .5}} if geometry == 'point' else {
-        'status': 'found', 'box': {'x1': .25, 'y1': .25, 'x2': .75, 'y2': .75},
+    response = {'points': [{'x': .5, 'y': .5}]} if geometry == 'point' else {
+        'boxes': [{'x1': .25, 'y1': .25, 'x2': .75, 'y2': .75}],
     }
     metrics = Ground(lambda request: ModelResponse(response), geometry=geometry).val(max_samples=2, cache_dir=tmp_path, verbose=False)
     assert metrics.seen == 2 and metrics.unique_images == 1
@@ -451,7 +452,7 @@ def test_runner_grounding_default_builds_hf_dataset_and_saves_report(tmp_path, h
     from examples import run_validation
 
     ground_source(http)
-    response = {'status': 'found', 'box': {'x1': .25, 'y1': .25, 'x2': .75, 'y2': .75}}
+    response = {'boxes': [{'x1': .25, 'y1': .25, 'x2': .75, 'y2': .75}]}
     monkeypatch.setattr(run_validation, 'create_backend', lambda args: lambda request: ModelResponse(response))
     output = tmp_path / 'report.json'
     assert run_validation.main(['--task', 'ground', '--model', 'test', '--max-samples', '2', '--cache-dir', str(tmp_path), '--output', str(output)]) == 0

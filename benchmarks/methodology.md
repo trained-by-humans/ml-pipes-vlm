@@ -75,11 +75,11 @@ run, with repeated images possible within and across tasks.
 | Answer | VQA v2, questions with all ten answer votes | val |
 | Describe | COCO Captions 2017, images with all reference captions | val |
 
-Task settings use library defaults, with shared benchmark settings defined in
-[`setup/task-specs/`](setup/task-specs/). Dataset vocabularies
-provide classification/detection labels and attribute choices. Grounding
-receives each expression. The grounding task specs set `single_target: true`
-for RefCOCOg's one-target annotations. Answer receives each question. Caption scoring
+Task settings follow library defaults unless specified in
+[`setup/task-specs/`](setup/task-specs/). Dataset vocabularies provide
+classification and detection labels and attribute choices. Grounding receives
+each expression and uses `single_target: true` for RefCOCOg's one-target
+annotations. Answer receives each question. Caption scoring
 uses the `tokenizer_version` in `describe.json` (Stanford PTBTokenizer 3.4.1
 with its pinned SHA-256); detection uses `match_iou` in `detect.json` (`0.5`).
 CIDEr document frequencies are computed over the selected images. Detailed metric and
