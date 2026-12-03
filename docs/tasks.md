@@ -42,8 +42,8 @@ task = Classify(
 ```
 
 `Classify` selects one label; `ClassifyMultiLabel` selects all applicable labels.
-`Detect` finds matching object instances and returns labeled boxes. For the
-design distinction between finding all instances and locating one target, see
+`Detect` finds matching object instances and returns labeled boxes. For its
+relationship to expression-based grounding, see
 [Detection vs grounding](design.md#detection-vs-grounding).
 
 Supply `Classify` and `Detect` labels at construction or with each call:
@@ -64,8 +64,8 @@ Set a default target, then override it for individual requests:
 from ml_pipes.vlm import Ground
 
 task = Ground(backend, target="the leftmost cat")
-result = task("image.jpg")
-result = task(("image.jpg", "the person on the right"))
+boxes = task("image.jpg").boxes
+boxes = task(("image.jpg", "the rightmost cat")).boxes
 ```
 
 Or omit the default and supply a target with every call:
@@ -79,18 +79,27 @@ Tuple targets must be nonempty strings, even when a default exists. Overrides
 do not change the stored target or context. Missing or invalid targets raise
 `ValueError` before inference.
 
-Use `geometry="point"` to request an interior point instead of a box:
+Use `geometry="point"` for one interior point per match:
 
 ```python
 task = Ground(backend, target="the leftmost cat", geometry="point")
-result = task("image.jpg")
-print(result.status, result.point)
+points = task("image.jpg").points
 ```
 
-A found result contains only the requested geometry. `not_found` and `ambiguous`
-results have neither a box nor a point. Points are requested near the visible
-body center (the torso for people). See the
-[geometry comparison](design.md#geometry-and-coordinates).
+Points are requested near the visible body center (the torso for people).
+See the [geometry comparison](design.md#geometry-and-coordinates).
+
+By default, `Ground` asks for one location when the target can be resolved
+uniquely. An absent or ambiguous target yields an empty tuple. To let the
+expression determine how many objects to locate, use `single_target=False`.
+
+```python
+task = Ground(backend, single_target=False)
+boxes = task(("image.jpg", "the two people on the right")).boxes
+```
+
+If “the red cup” yields two boxes in this mode, the application can use both
+to ask for clarification.
 
 ## Attribute choices
 

@@ -61,26 +61,39 @@ class Backend:
 
 FOUND = {"status": "found", "box": {"x1": .25, "y1": .25, "x2": .75, "y2": .75}}
 POINT_FOUND = {"status": "found", "point": {"x": .5, "y": .5}}
+MULTIPLE_POINTS = {"points": [{"x": .5, "y": .5}, {"x": .75, "y": .25}]}
 
 
 @pytest.mark.parametrize("default", [None, "the cat"])
-def test_point_grounding_outputs_pixels_and_preserves_target_state(default):
-    backend = Backend(POINT_FOUND)
-    task = Ground(backend, default, geometry="point", context="Choose the visible body.")
+@pytest.mark.parametrize("single_target,count", [(True, 0), (True, 1), (False, 0), (False, 1), (False, 2)])
+def test_point_grounding_outputs_pixels_and_preserves_target_state(default, single_target, count):
+    if single_target:
+        response = POINT_FOUND if count else {"status": "not_found", "point": None}
+        fields = {"status", "point"}
+        selection = "Return found with one point when uniquely resolved"
+    else:
+        response = {"points": MULTIPLE_POINTS["points"][:count]}
+        fields = {"points"}
+        selection = "return all matching instances"
+    backend = Backend(response)
+    task = Ground(
+        backend, default, geometry="point", context="Choose the visible body.",
+        single_target=single_target,
+    )
     image = ImagePayload(np.zeros((60, 120, 3), np.uint8))
     pipeline = Pipeline([task])
     pipeline.validate(strict=True)
-    assert pipeline((image, "the dog")) == GroundingResult(
-        "found", None, (120, 60), geometry="point", point=Point(60, 30),
-    )
+    expected = (Point(60, 30), Point(90, 15))[:count]
+    assert pipeline((image, "the dog")) == GroundingResult((), (120, 60), geometry="point", points=expected)
     assert task.target == default
     assert "visible torso" in backend.calls[0].instruction
+    assert selection in backend.calls[0].instruction
     assert 'Target: "the dog"' in backend.calls[0].instruction
     assert "Choose the visible body." in backend.calls[0].instruction
     schema = backend.calls[0].response_spec.schema
-    assert set(schema["properties"]) == {"status", "point"}
+    assert set(schema["properties"]) == fields
     if default is not None:
-        assert task(image=image).point == Point(60, 30)
+        assert task(image=image).points == expected
 
 
 @pytest.mark.parametrize("data", [
@@ -118,7 +131,7 @@ def test_ground_rejects_unsupported_geometry(geometry):
 def test_point_metrics_use_inclusive_target_box_containment(xy, expected):
     metrics = GroundingMetrics(["animal"], geometry="point")
     metrics.update("animal", [30, 15, 90, 45], GroundingResult(
-        "found", None, (120, 60), geometry="point", point=Point(*xy),
+        (), (120, 60), geometry="point", points=(Point(*xy),),
     ), "image.png")
     assert metrics.results_dict == {
         "samples": 1, "failures": 0, "failure_rate": 0,
@@ -127,40 +140,42 @@ def test_point_metrics_use_inclusive_target_box_containment(xy, expected):
     assert metrics.summary() == [{"class": "animal", "support": 1, "point_in_box_accuracy": expected}]
 
 
-@pytest.mark.parametrize("prediction", [
-    GroundingResult("found", BoundingBox(0, 0, 1, 1), (120, 60)),
-    GroundingResult("found", BoundingBox(0, 0, 1, 1), (120, 60), "point", Point(60, 30)),
-    GroundingResult("found", None, (120, 60), "point", Point(float("nan"), 30)),
-    GroundingResult("found", None, (120, 60), "point", Point(121, 30)),
-    GroundingResult("not_found", None, (120, 60), "point", Point(60, 30)),
+@pytest.mark.parametrize("geometry,prediction", [
+    ("point", GroundingResult((BoundingBox(0, 0, 1, 1),), (120, 60))),
+    ("point", GroundingResult((BoundingBox(0, 0, 1, 1),), (120, 60), "point", (Point(60, 30),))),
+    ("box", GroundingResult((), (120, 60), points=(Point(60, 30),))),
+    ("point", GroundingResult((), (120, 60), "point", (Point(float("nan"), 30),))),
+    ("point", GroundingResult((), (120, 60), "point", (Point(60, 30), Point(121, 30)))),
+    ("box", GroundingResult((BoundingBox(30, 15, 90, 45), BoundingBox(0, 0, 0, 1)), (120, 60))),
 ])
-def test_point_metrics_reject_inconsistent_public_outputs(prediction):
-    metrics = GroundingMetrics(["animal"], geometry="point")
+def test_grounding_metrics_reject_invalid_members_and_geometry(geometry, prediction):
+    metrics = GroundingMetrics(["animal"], geometry=geometry)
     with pytest.raises(ValueError):
         metrics.update("animal", [30, 15, 90, 45], prediction, "image.png")
     assert metrics.seen == 0
+    assert metrics.prediction_counts == {"zero": 0, "one": 0, "many": 0}
 
 
-def test_point_validation_counts_all_statuses_failures_and_repeated_images(tmp_path):
+def test_point_validation_counts_matches_failures_and_repeated_images(tmp_path):
     annotations, images, _, _ = grounding_data(tmp_path, count=5)
     backend = Backend(
-        POINT_FOUND, {"status": "not_found", "point": None},
-        {"status": "ambiguous", "point": None}, ModelExecutionError("offline"),
-        {"status": "found", "point": {"x": 0, "y": 0}},
+        {"points": [POINT_FOUND["point"]]}, {"points": []}, MULTIPLE_POINTS, ModelExecutionError("offline"),
+        {"points": [{"x": 0, "y": 0}]},
     )
-    task = Ground(backend, geometry="point")
+    task = Ground(backend, geometry="point", single_target=False)
     metrics = task.val(dataset=load_refcoco(annotations, images), verbose=False)
     assert metrics.results_dict == {
         "samples": 5, "failures": 1, "failure_rate": .2,
         "unique_images": 2, "point_in_box_accuracy": .2,
     }
-    assert metrics.status_counts == {"found": 2, "not_found": 1, "ambiguous": 1}
+    assert metrics.prediction_counts == {"zero": 1, "one": 2, "many": 1}
     assert metrics.summary()[0] == {"class": "cat", "support": 3, "point_in_box_accuracy": 1 / 3}
     assert metrics.failures[0]["target"] == "the animal numbered 3"
     task.model = Backend(ModelExecutionError("offline"))
     again = task.val(dataset=load_refcoco(annotations, images), max_samples=2, verbose=False)
     assert again is not metrics and again.results_dict["point_in_box_accuracy"] == 0
     assert again.results_dict["failure_rate"] == 1 and again.unique_images == 1
+    assert again.prediction_counts == {"zero": 0, "one": 0, "many": 0}
 
 
 def test_point_validation_example_selects_metrics_from_task_config(tmp_path, monkeypatch, capsys):
@@ -194,13 +209,14 @@ def test_loader_preserves_expression_order_sparse_ids_and_original_pixels(tmp_pa
     np.testing.assert_array_equal(dataset[1]["bbox"], [30, 15, 90, 45])
 
 
-def test_expression_scoring_statuses_and_failures_keep_all_denominators(tmp_path):
+def test_box_validation_counts_matches_and_failures_in_score_denominators(tmp_path):
     annotations, images, _, _ = grounding_data(tmp_path, count=5)
     backend = Backend(
-        FOUND, {"status": "not_found", "box": None}, {"status": "ambiguous", "box": None},
+        {"boxes": [FOUND["box"]]}, {"boxes": []},
+        {"boxes": [FOUND["box"], {"x1": 0, "y1": 0, "x2": .1, "y2": .1}]},
         ModelExecutionError("unavailable"), InvalidModelResponseError("bad JSON"),
     )
-    task = Ground(backend, "unused default", context="Resolve the whole animal.")
+    task = Ground(backend, "unused default", context="Resolve the whole animal.", single_target=False)
     metrics = task.val(dataset=load_refcoco(annotations, images), verbose=False)
     assert isinstance(metrics, GroundingMetrics)
     assert task.metrics is metrics
@@ -209,7 +225,7 @@ def test_expression_scoring_statuses_and_failures_keep_all_denominators(tmp_path
         "accuracy_iou_0.5": .2, "accuracy_iou_0.75": .2, "accuracy_iou_0.9": .2,
         "mean_iou": .2,
     }
-    assert metrics.status_counts == {"found": 1, "not_found": 1, "ambiguous": 1}
+    assert metrics.prediction_counts == {"zero": 1, "one": 1, "many": 1}
     assert metrics.dataset_counts == {"evaluated_samples": 5, "evaluated_expressions": 5, "evaluated_images": 2}
     assert metrics.dataset_metadata["dataset_name"] == "refcocog"
     assert metrics.summary()[0] == {
@@ -233,9 +249,9 @@ def test_expression_scoring_statuses_and_failures_keep_all_denominators(tmp_path
 @pytest.mark.parametrize("overlap", [0, .5, .75, .9, 1])
 def test_grounding_uses_ordinary_iou_and_inclusive_thresholds(overlap):
     metrics = GroundingMetrics(["animal"])
-    prediction = GroundingResult("found", BoundingBox(0, 0, overlap * 100, 10), (100, 10))
+    prediction = GroundingResult((BoundingBox(0, 0, overlap * 100, 10),), (100, 10))
     if overlap == 0:
-        prediction = GroundingResult("found", BoundingBox(101, 0, 110, 10), (120, 10))
+        prediction = GroundingResult((BoundingBox(101, 0, 110, 10),), (120, 10))
     metrics.update("animal", [0, 0, 100, 10], prediction, "same.png")
     assert metrics.mean_iou == pytest.approx(overlap)
     for threshold in metrics.thresholds:
@@ -255,7 +271,7 @@ def test_limit_counts_evaluated_images_and_repeated_runs_reset(tmp_path):
         assert metrics.failure_rate == 1
         assert metrics.mean_iou == 0
         assert metrics.results_dict["accuracy_iou_0.5"] == 0
-        assert metrics.status_counts == {"found": 0, "not_found": 0, "ambiguous": 0}
+        assert metrics.prediction_counts == {"zero": 0, "one": 0, "many": 0}
         assert metrics.dataset_counts == {"evaluated_samples": 2, "evaluated_expressions": 2, "evaluated_images": 1}
     assert len(backend.calls) == 4
 
@@ -367,7 +383,7 @@ def test_ground_pipeline_with_declared_tuple_input():
     contract = pipeline.validate(pipeline_input_type=tuple[ImagePayload, str], strict=True)
     assert contract.input_type == tuple[ImagePayload, str]
     image = ImagePayload(np.zeros((60, 120, 3), np.uint8))
-    assert pipeline((image, "the animal")).box == BoundingBox(30, 15, 90, 45)
+    assert pipeline((image, "the animal")).boxes == (BoundingBox(30, 15, 90, 45),)
 
 
 def test_grounding_example_defaults_to_neutral_context_and_reports_settings(tmp_path, monkeypatch, capsys):
@@ -383,7 +399,7 @@ def test_grounding_example_defaults_to_neutral_context_and_reports_settings(tmp_
     assert report["task_config"] == {}
     assert report["metrics"]["samples"] == 2 and report["metrics"]["unique_images"] == 1
     assert report["metrics"]["mean_iou"] == 1
-    assert report["status_counts"]["found"] == 2
+    assert report["prediction_counts"] == {"zero": 0, "one": 2, "many": 0}
     assert "UMD" in report["dataset_metadata"]["description"]
     assert report["model_settings"] == {"temperature": 0.0, "max_tokens": 4096}
     assert all("Context:" not in request.instruction for request in backend.calls)

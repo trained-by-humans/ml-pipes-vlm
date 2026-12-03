@@ -1,5 +1,5 @@
 {
-  "revision": 1,
+  "revision": 2,
   "order": 4,
   "dataset": "refcocog",
   "operator": "Ground",
@@ -12,5 +12,6 @@
   ],
   "primary_metric": "point_in_box_accuracy",
   "chart_metric_label": "Point-in-box Acc",
-  "geometry": "point"
+  "geometry": "point",
+  "single_target": true
 }

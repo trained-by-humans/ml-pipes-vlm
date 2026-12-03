@@ -51,7 +51,7 @@ and compare models on your own data.
 | `Classify`           | Choose exactly one label, such as cat or dog.                                   |
 | `ClassifyMultiLabel` | Choose all applicable labels, such as scratched and stained.                    |
 | `Detect`             | Find matching objects and return labeled bounding boxes.                        |
-| `Ground`             | Locate a described target, such as “the leftmost cat,” as a box or point.       |
+| `Ground`             | Locate instances described by one expression, with a box or point per match. |
 | `Attributes`         | Predict named properties, such as material and condition, from allowed choices. |
 | `Describe`           | Describe an image in natural language, with optional focus and detail.          |
 | `Answer`             | Answer a question about an image, or report that it cannot be answered.         |

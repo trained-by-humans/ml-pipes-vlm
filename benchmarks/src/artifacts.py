@@ -107,7 +107,9 @@ def check_run_setup(output, config):
         path = run_task_spec_path(output, task)
         if not path.is_file():
             raise ValueError(f"Run has no saved task spec: {task}; use the recorded source version for historical runs")
-        if encoded(json.loads(path.read_text())) != encoded(asdict(TASKS[task])):
+        saved_spec = json.loads(path.read_text())
+        saved_spec.setdefault("single_target", None)
+        if encoded(saved_spec) != encoded(asdict(TASKS[task])):
             raise ValueError(f"Run task spec differs from the saved run: {task}")
 
 

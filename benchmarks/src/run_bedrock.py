@@ -247,7 +247,8 @@ def main(argv=None):
             "execution_environment": str((metadata_output / "environment.json").relative_to(args.output)),
             "metrics": metrics.results_dict, "summary": metrics.summary(), "failures": metrics.failures,
             "dataset_counts": metrics.dataset_counts, "dataset_metadata": metrics.dataset_metadata,
-            "status_counts": getattr(metrics, "status_counts", {}),
+            **({"prediction_counts": metrics.prediction_counts} if hasattr(metrics, "prediction_counts")
+               else {"status_counts": getattr(metrics, "status_counts", {})}),
             "dataset_fingerprint_sha256": manifest["datasets"][DATASETS[task_name]]["fingerprint_sha256"],
             "speed_ms_per_sample": metrics.speed, "elapsed_seconds": metrics.elapsed_seconds,
             "wall_seconds": wall_seconds, "usage": usage_summary(model.generations[before:], backend.attempted_requests),

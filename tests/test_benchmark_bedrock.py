@@ -67,8 +67,8 @@ def test_bedrock_benchmark_counts_invalid_output_and_preserves_prompt_schema(mod
 
 
 @pytest.mark.parametrize("geometry, field, coordinates", [
-    ("point", "point", {"x": 0.25, "y": 0.5}),
-    ("box", "box", {"x1": 0.1, "y1": 0.2, "x2": 0.7, "y2": 0.8}),
+    ("point", "points", {"x": 0.25, "y": 0.5}),
+    ("box", "boxes", {"x1": 0.1, "y1": 0.2, "x2": 0.7, "y2": 0.8}),
 ])
 def test_native_benchmark_sends_schema_and_keeps_original_value_validation(geometry, field, coordinates):
     client = boto3.client("bedrock-runtime", region_name="ap-northeast-1",
@@ -78,7 +78,7 @@ def test_native_benchmark_sends_schema_and_keeps_original_value_validation(geome
     for values in (coordinates, outside_bounds):
         stubber.add_response("converse", {
             "output": {"message": {"role": "assistant", "content": [
-                {"text": json.dumps({"status": "found", field: values})},
+                {"text": json.dumps({field: [coordinates, values]})},
             ]}},
             "stopReason": "end_turn", "usage": {"inputTokens": 100, "outputTokens": 30, "totalTokens": 130},
             "metrics": {"latencyMs": 5},
@@ -87,10 +87,10 @@ def test_native_benchmark_sends_schema_and_keeps_original_value_validation(geome
                         client, "qwen.qwen3-vl-235b-a22b")
     stream = StringIO()
     backend = InfrastructureCheckedBackend(PydanticAIBackend(model, output_mode="native", retries=0), stream)
-    task = Ground(backend, target="the cat", geometry=geometry)
+    task = Ground(backend, target="the cat", geometry=geometry, single_target=False)
     with stubber:
-        assert task(np.zeros((2, 3, 3), dtype=np.uint8)).status == "found"
-        with pytest.raises(ResponseConstraintError):
+        assert len(getattr(task(np.zeros((2, 3, 3), dtype=np.uint8)), field)) == 2
+        with pytest.raises(ResponseConstraintError, match=rf"{field}\.1"):
             task(np.zeros((2, 3, 3), dtype=np.uint8))
     calls = [json.loads(line) for line in stream.getvalue().splitlines()]
     for call in calls:
@@ -98,7 +98,9 @@ def test_native_benchmark_sends_schema_and_keeps_original_value_validation(geome
         output = call["generations"][0]["output_config"]["textFormat"]
         assert output["type"] == "json_schema"
         schema = json.loads(output["structure"]["jsonSchema"]["schema"])
-        geometry_schema = schema["properties"][field]["anyOf"][0]
+        array_schema = schema["properties"][field]
+        assert array_schema["type"] == "array"
+        geometry_schema = array_schema["items"]
         assert set(geometry_schema["required"]) == set(coordinates)
         assert geometry_schema["additionalProperties"] is False
         for key in coordinates:
@@ -262,6 +264,9 @@ def test_resume_skips_completed_tasks_and_refuses_to_repeat_interrupted_requests
     path = run_task_spec_path(tmp_path, "describe")
     original = path.read_bytes()
     spec = json.loads(original)
+    spec.pop("single_target")
+    path.write_text(json.dumps(spec))
+    assert remaining_tasks(tmp_path, config, manifest) == ["describe"]
     path.write_text(json.dumps({**spec, "revision": 2}))
     with pytest.raises(ValueError, match="task spec differs"):
         remaining_tasks(tmp_path, config, manifest)

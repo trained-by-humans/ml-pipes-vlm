@@ -21,6 +21,7 @@ class TaskSpec:
     primary_metric: str
     chart_metric_label: str
     geometry: str | None = None
+    single_target: bool | None = None
     context: str | None = None
     match_iou: float | None = None
     tokenizer_version: str | None = None
@@ -58,6 +59,10 @@ def load_task_specs(directory=TASK_SPECS_DIRECTORY):
                 raise ValueError("Describe requires tokenizer_version")
             if spec.context is not None and not isinstance(spec.context, str):
                 raise ValueError("context must be a string or null")
+            if spec.single_target is not None and (
+                spec.operator != "Ground" or not isinstance(spec.single_target, bool)
+            ):
+                raise ValueError("single_target must be a boolean for Ground")
             if type(spec.order) is not int or spec.order < 1 or spec.order in orders:
                 raise ValueError("order must be a unique positive integer")
             if any(len(metric) != 2 for metric in spec.metrics) or spec.primary_metric not in dict(spec.metrics):

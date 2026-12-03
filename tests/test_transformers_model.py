@@ -100,7 +100,7 @@ def test_all_tasks_receive_schema_and_rgb_image_with_fresh_history(adapter, imag
     assert results[0].labels == ("clean",)
     assert results[1].labels == ("clean", "intact")
     assert results[2].detections[0].box.x2 == 16
-    assert results[3].box.y2 == 9
+    assert results[3].boxes[0].y2 == 9
     assert results[4].attributes == {"state": "clean"}
     assert results[5].description == "A clean window."
     assert results[6].status == "answered"
@@ -215,7 +215,7 @@ def test_cli_continues_after_invalid_task_and_saves_causes(adapter, tmp_path, mo
     assert len(loads) == 1
     assert report["results"]["classify"]["error"]["type"] == "ResponseConstraintError"
     assert report["results"]["classify"]["error"]["causes"]
-    assert report["results"]["ground"]["prediction"]["status"] == "not_found"
+    assert report["results"]["ground"]["prediction"]["boxes"] == []
     assert len(processor.chats) == 2
 
 

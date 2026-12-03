@@ -208,7 +208,9 @@ def combine(sources, prepared, output):
             "inference_environments": [f"segments/{index:03d}/environment.json" for index in range(len(segments))],
             "assembly": "assembly.json", "metrics": metrics.results_dict, "summary": metrics.summary(),
             "failures": metrics.failures, "dataset_counts": metrics.dataset_counts,
-            "dataset_metadata": metrics.dataset_metadata, "status_counts": getattr(metrics, "status_counts", {}),
+            "dataset_metadata": metrics.dataset_metadata,
+            **({"prediction_counts": metrics.prediction_counts} if hasattr(metrics, "prediction_counts")
+               else {"status_counts": getattr(metrics, "status_counts", {})}),
             "dataset_fingerprint_sha256": manifest["datasets"][DATASETS[task]]["fingerprint_sha256"],
             "speed_ms_per_sample": speed,
             "timing_note": "Inference is the weighted original live latency; load/metrics are offline rescoring timings; elapsed/wall sum source runs",

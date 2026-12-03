@@ -119,7 +119,9 @@ def main(argv=None):
             "completed_at": utc_now(), "metrics": metrics.results_dict,
             "summary": metrics.summary(), "failures": metrics.failures,
             "dataset_counts": metrics.dataset_counts, "dataset_metadata": metrics.dataset_metadata,
-            "status_counts": getattr(metrics, "status_counts", {}), "task_settings": settings,
+            **({"prediction_counts": metrics.prediction_counts} if hasattr(metrics, "prediction_counts")
+               else {"status_counts": getattr(metrics, "status_counts", {})}),
+            "task_settings": settings,
             "dataset_fingerprint_sha256": manifest["datasets"][dataset_name]["fingerprint_sha256"],
             "speed_ms_per_sample": metrics.speed, "elapsed_seconds": metrics.elapsed_seconds,
             "wall_seconds": wall_seconds, "shared_model_load_seconds": load_seconds,

@@ -12,20 +12,26 @@ from ml_pipes import vlm
 
 
 @pytest.mark.parametrize("backend", ["bedrock", "transformers"])
-def test_runners_save_config_and_task_revisions_before_inference(tmp_path, monkeypatch, backend):
+@pytest.mark.parametrize("task,dataset_name,revision", [("classify", "cifar10", 1), ("ground_box", "refcocog", 2)])
+def test_runners_save_config_and_task_revisions_before_inference(tmp_path, monkeypatch, backend, task, dataset_name, revision):
     from benchmarks.src import run_bedrock, run_transformers
 
     runner = run_bedrock if backend == "bedrock" else run_transformers
-    dataset = datasets.Dataset.from_dict(
-        {"image": [Image.new("RGB", (2, 3), "red"), Image.new("RGB", (2, 3), "blue")], "label": [0, 1]},
-        features=datasets.Features({"image": datasets.Image(), "label": datasets.ClassLabel(names=["cat", "dog"])}),
-    )
+    rows = {"image": [Image.new("RGB", (2, 3), "red"), Image.new("RGB", (2, 3), "blue")], "label": [0, 1]}
+    features = {"image": datasets.Image(), "label": datasets.ClassLabel(names=["cat", "dog"])}
+    predictions = [{"labels": ["cat"]}, {"labels": ["cat"]}]
+    if task == "ground_box":
+        rows.update(text=["the cat", "the dog"], bbox=[[0., 0., 2., 3.], [0., 0., 2., 3.]])
+        features.update(text=datasets.Value("string"), bbox=datasets.List(datasets.Value("float64"), length=4))
+        box = {"x1": 0, "y1": 0, "x2": 1, "y2": 1}
+        predictions = [{"status": "found", "box": box}, {"status": "not_found", "box": None}]
+    dataset = datasets.Dataset.from_dict(rows, features=datasets.Features(features))
     identity = {"features": dataset.features.to_dict(),
                 "samples": [sample_record(row, index) for index, row in enumerate(dataset)]}
     prepared, output = tmp_path / "prepared", tmp_path / "runs/test"
-    dataset.save_to_disk(str(prepared / "cifar10"))
+    dataset.save_to_disk(str(prepared / dataset_name))
     write_json(prepared / "manifest.json", {
-        "samples_per_task": 2, "datasets": {"cifar10": {
+        "samples_per_task": 2, "datasets": {dataset_name: {
             **identity, "fingerprint_sha256": digest(encoded(identity).encode()),
         }},
     })
@@ -45,15 +51,16 @@ def test_runners_save_config_and_task_revisions_before_inference(tmp_path, monke
 
         def __call__(self, request):
             assert (output / "setup_snapshots/model.json").is_file()
-            assert (output / "setup_snapshots/classify.json").is_file()
+            assert (output / "setup_snapshots" / f"{task}.json").is_file()
+            prediction = predictions[self.model.attempted_requests]
             model.attempted_requests += 1
             model.generations.append({
-                "input_tokens": 10, "output_tokens": 5, "raw_text": '{"labels":["cat"]}',
+                "input_tokens": 10, "output_tokens": 5, "raw_text": json.dumps(prediction),
                 "cache_read_tokens": 0, "cache_write_tokens": 0,
                 "output_reasoning_tokens": 0, "unmeasured_requests": 0,
                 "estimated_cost_usd": "0.001", "estimated_cost_source": "offline test",
             })
-            return vlm.ModelResponse({"labels": ["cat"]})
+            return vlm.ModelResponse(prediction)
 
     monkeypatch.setattr(vlm, "PydanticAIBackend", lambda model, **kwargs: Backend(model))
     monkeypatch.setattr(runner.metadata, "distributions", lambda: [])
@@ -94,16 +101,25 @@ def test_runners_save_config_and_task_revisions_before_inference(tmp_path, monke
         monkeypatch.setattr(runner, "RecordingModel", lambda *args, **kwargs: model)
 
     assert runner.main(["--config", str(config_path), "--prepared", str(prepared),
-                        "--output", str(output), "--tasks", "classify", "--samples-per-task", "2"]) == 0
+                        "--output", str(output), "--tasks", task, "--samples-per-task", "2"]) == 0
     assert json.loads((output / "setup_snapshots/model.json").read_text()) == config
     assert json.loads((output / "config.json").read_text()) == {
-        **config, "tasks": ["classify"], "samples_per_task": 2,
+        **config, "tasks": [task], "samples_per_task": 2,
     }
     assert not (output / "task-specs").exists()
     assert not (output / "setup_snapshots/task-specs").exists()
-    task_spec = json.loads((output / "setup_snapshots/classify.json").read_text())
-    report = json.loads((output / "classify.json").read_text())
-    assert report["task_spec_revision"] == task_spec["revision"] == 1
+    task_spec = json.loads((output / "setup_snapshots" / f"{task}.json").read_text())
+    report = json.loads((output / f"{task}.json").read_text())
+    assert report["task_spec_revision"] == task_spec["revision"] == revision
+    if task == "ground_box":
+        assert task_spec["single_target"] is True
+        if backend == "transformers":
+            assert report["task_settings"] == {"geometry": "box", "single_target": True}
+        journal = (output / "ground_box.jsonl").read_text().splitlines()
+        assert all("Return found with one box when uniquely resolved" in json.loads(line)["instruction"] for line in journal)
+        assert report["prediction_counts"] == {"zero": 1, "one": 1, "many": 0}
+        assert report["metrics"]["mean_iou"] == .5
+        assert "status_counts" not in report
     assert report["model_config_revision"] == 4
     assert report["revision"] == ("hf-checkpoint" if backend == "transformers" else None)
     if backend == "transformers":
