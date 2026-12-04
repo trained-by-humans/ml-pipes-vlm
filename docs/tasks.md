@@ -87,7 +87,7 @@ points = task("image.jpg").points
 ```
 
 Points are requested near the visible body center (the torso for people).
-See the [geometry comparison](design.md#geometry-and-coordinates).
+See the [geometry comparison](design.md#geometry).
 
 By default, the expression determines how many objects `Ground` asks the
 model to locate.
