@@ -126,10 +126,9 @@ inputs. Overrides must not mutate shared configuration, so independent calls
 remain isolated. Missing required inputs should fail before model execution.
 Context can clarify intended meaning within the task's result contract.
 
-## Geometry and coordinates
+## Geometry
 
-Geometry describes what a localization result means; coordinate scale describes
-how it is encoded. These are separate choices.
+Geometry describes what a localization result means.
 
 | Geometry | Advantages | Tradeoffs |
 |---|---|---|
@@ -139,6 +138,10 @@ how it is encoded. These are separate choices.
 
 **Design direction:** let grounding request a box or an interior point per
 matching instance. Treat masks as a separate segmentation contract.
+
+## Coordinates
+
+Coordinate conventions define how locations are encoded.
 
 | Model-facing coordinate convention | Advantages | Tradeoffs |
 |---|---|---|
@@ -154,6 +157,10 @@ A valid location can still identify the wrong object.
 
 ## Architectural boundaries
 
+Give each layer a distinct reason to change. Tasks depend on a shared
+execution interface so task contracts and backend integrations can evolve
+independently. Keep provider and framework types behind that interface.
+
 ```mermaid
 flowchart LR
     Input[Image and task inputs] --> Task[Task preparation]
@@ -167,22 +174,6 @@ flowchart LR
 | Application | Model selection, loading, credentials, resource lifetime, deployment policy |
 | Task | Intent, instructions, response constraints, semantic validation, result conversion |
 | Execution backend | Message or runtime translation, output mechanisms, execution, correction attempts |
-
-| Architecture option | Advantages | Tradeoffs |
-|---|---|---|
-| Provider logic inside each task | Direct access to provider features | Repeated integration work; task semantics can drift across providers |
-| Shared execution boundary | Tasks and providers evolve independently | Requires a clear capability contract and translation layer |
-
-**Design direction:** share a task-independent execution boundary. Tasks supply
-the request and response specification; backends should not dispatch on task
-names or own task-specific interpretation. Integrations should generally follow
-an API or runtime rather than a model checkpoint.
-
-Prefer dedicated, immutable task results over generic mappings or mutable
-tensor registries. This makes outcomes clear at the cost of maintaining explicit
-result contracts. Keep provider and orchestration framework types behind the
-execution boundary. Native embeddings and tensor predictions need suitable
-execution paths rather than being forced through text generation.
 
 ## Model communication alternatives
 
@@ -236,25 +227,8 @@ variability. Keep their budget explicit and separate from transport retries.
 Distinguish valid task outcomes, invalid responses, and execution failures.
 Independent predictions should not inherit conversation history.
 
-## Evaluation principles
-
-Evaluate the complete combination of model, task instructions, response
-constraints, preprocessing, output mode, and retry policy. A contract test
-establishes software behavior; it does not establish model proficiency.
-
-- Measure structural validity separately from visual correctness.
-- Choose metrics that match the task: categorical accuracy, detection
-  precision and recall, localization quality, or retrieval performance.
-- Evaluate points and boxes according to their different spatial meanings.
-- Include absence, ambiguity, and plural referents in localization evaluation;
-  distinguish detection, single-target localization, and complete-set resolution.
-- Record failures, latency, cost, and correction attempts alongside quality.
-- Treat probability calibration as a separate claim requiring evidence.
-
-Task intent should remain stable across backends even when their measured
-performance differs. Concrete protocols and experimental results belong in
-[validation documentation](validation.md) and the
-[experiment archive](https://github.com/trained-by-humans/vlm-tasks/blob/main/experiments/README.md).
+For scoring rules and run protocols, see the [validation guide](validation.md)
+and [benchmark methodology](../benchmarks/methodology.md).
 
 ## References
 
