@@ -99,8 +99,8 @@ def test_all_tasks_receive_schema_and_rgb_image_with_fresh_history(adapter, imag
         results.append(pipeline(image))
     assert results[0].labels == ("clean",)
     assert results[1].labels == ("clean", "intact")
-    assert results[2].detections[0].box.x2 == 16
-    assert results[3].boxes[0].y2 == 9
+    assert results[2].instances[0].box[2] == 16
+    assert results[3].boxes[0, 3] == 9
     assert results[4].attributes == {"state": "clean"}
     assert results[5].description == "A clean window."
     assert results[6].status == "answered"
@@ -254,6 +254,39 @@ def test_cli_runs_describe_and_answer_with_default_config(adapter, tmp_path, mon
         assert usage["input_tokens"] == 3 and usage["output_tokens"] == 2
         assert usage["estimated_cost"] == "0.001"
     assert report["task_config"]["answer"]["question"] == "What is the main subject doing?"
+
+
+@pytest.mark.parametrize("runner", ["run_transformers", "run_bedrock"])
+def test_cli_serializes_box_and_point_arrays_as_json_lists(adapter, tmp_path, monkeypatch, runner):
+    from importlib import import_module
+
+    import cv2
+
+    module = import_module(f"examples.{runner}")
+    image = tmp_path / "input.png"
+    cv2.imwrite(str(image), np.zeros((10, 20, 3), dtype=np.uint8))
+    config = tmp_path / "tasks.json"
+    config.write_text(json.dumps({
+        "detect": {"labels": ["window"]},
+        "ground": {"target": "the window", "geometry": "point"},
+    }))
+    responses = [
+        {"detections": [{"label": "window", "box": {"x1": 0.125, "y1": 0, "x2": 1, "y2": 1}}]},
+        {"points": [{"x": 0.125, "y": 0.25}]},
+    ]
+    backend, _ = adapter([json.dumps(value) for value in responses])
+    monkeypatch.setattr(module, "create_backend", lambda args: backend)
+    output = tmp_path / "results.json"
+    assert module.main([
+        "--input", str(image), "--model", "test", "--config", str(config),
+        "--tasks", "detect", "ground", "--output", str(output),
+    ]) == 0
+    results = json.loads(output.read_text())["results"]
+    detection = results["detect"]["prediction"]
+    grounding = results["ground"]["prediction"]
+    assert detection["boxes"] == [[2.5, 0, 20, 10]]
+    assert detection["labels"] == ["window"]
+    assert grounding["points"] == [[2.5, 2.5]] and grounding["boxes"] == []
 
 
 @pytest.mark.parametrize("runner", ["run_transformers", "run_bedrock"])

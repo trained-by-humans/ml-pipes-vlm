@@ -340,9 +340,9 @@ class DetectionValidator(BaseValidator):
         if prediction is not None and not isinstance(prediction, DetectionResult):
             raise TypeError("DetectionValidator requires DetectionResult outputs")
         target_labels = [self.names[category] for category in sample["objects"]["category"]]
-        detections = [] if prediction is None else prediction.detections
-        boxes = [[item.box.x1, item.box.y1, item.box.x2, item.box.y2] for item in detections]
-        self.metrics.update(target_labels, sample["objects"]["bbox"], [item.label for item in detections], boxes)
+        labels = () if prediction is None else prediction.labels
+        boxes = () if prediction is None else prediction.boxes
+        self.metrics.update(target_labels, sample["objects"]["bbox"], labels, boxes)
 
 
 class GroundingValidator(BaseValidator):

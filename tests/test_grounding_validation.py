@@ -15,8 +15,8 @@ import pytest
 from ml_pipes.core import Pipeline
 from ml_pipes.vision import ImagePayload
 from ml_pipes.vlm import (
-    BoundingBox, Ground, GroundingResult, InvalidModelResponseError,
-    ModelExecutionError, ModelResponse, Point,
+    Ground, GroundingResult, InvalidModelResponseError,
+    ModelExecutionError, ModelResponse, PointInstance,
 )
 from ml_pipes.vlm.validation import GroundingMetrics, GroundingValidator
 
@@ -83,8 +83,12 @@ def test_point_grounding_outputs_pixels_and_preserves_target_state(default, sing
     image = ImagePayload(np.zeros((60, 120, 3), np.uint8))
     pipeline = Pipeline([task])
     pipeline.validate(strict=True)
-    expected = (Point(60, 30), Point(90, 15))[:count]
-    assert pipeline((image, "the dog")) == GroundingResult((), (120, 60), geometry="point", points=expected)
+    expected = np.array([[60, 30], [90, 15]])[:count]
+    result = pipeline((image, "the dog"))
+    assert result == GroundingResult((), (120, 60), geometry="point", points=expected)
+    assert result.boxes.shape == (0, 4)
+    np.testing.assert_array_equal(result.points, expected)
+    assert result.instances == tuple(PointInstance(row) for row in expected)
     assert task.target == default
     assert "visible torso" in backend.calls[0].instruction
     assert selection in backend.calls[0].instruction
@@ -93,7 +97,7 @@ def test_point_grounding_outputs_pixels_and_preserves_target_state(default, sing
     schema = backend.calls[0].response_spec.schema
     assert set(schema["properties"]) == fields
     if default is not None:
-        assert task(image=image).points == expected
+        np.testing.assert_array_equal(task(image=image).points, expected)
 
 
 @pytest.mark.parametrize("data", [
@@ -131,7 +135,7 @@ def test_ground_rejects_unsupported_geometry(geometry):
 def test_point_metrics_use_inclusive_target_box_containment(xy, expected):
     metrics = GroundingMetrics(["animal"], geometry="point")
     metrics.update("animal", [30, 15, 90, 45], GroundingResult(
-        (), (120, 60), geometry="point", points=(Point(*xy),),
+        (), (120, 60), geometry="point", points=[xy],
     ), "image.png")
     assert metrics.results_dict == {
         "samples": 1, "failures": 0, "failure_rate": 0,
@@ -141,12 +145,10 @@ def test_point_metrics_use_inclusive_target_box_containment(xy, expected):
 
 
 @pytest.mark.parametrize("geometry,prediction", [
-    ("point", GroundingResult((BoundingBox(0, 0, 1, 1),), (120, 60))),
-    ("point", GroundingResult((BoundingBox(0, 0, 1, 1),), (120, 60), "point", (Point(60, 30),))),
-    ("box", GroundingResult((), (120, 60), points=(Point(60, 30),))),
-    ("point", GroundingResult((), (120, 60), "point", (Point(float("nan"), 30),))),
-    ("point", GroundingResult((), (120, 60), "point", (Point(60, 30), Point(121, 30)))),
-    ("box", GroundingResult((BoundingBox(30, 15, 90, 45), BoundingBox(0, 0, 0, 1)), (120, 60))),
+    ("point", GroundingResult([[0, 0, 1, 1]], (120, 60))),
+    ("point", GroundingResult((), (120, 60), "point", [[float("nan"), 30]])),
+    ("point", GroundingResult((), (120, 60), "point", [[60, 30], [121, 30]])),
+    ("box", GroundingResult([[30, 15, 90, 45], [0, 0, 0, 1]], (120, 60))),
 ])
 def test_grounding_metrics_reject_invalid_members_and_geometry(geometry, prediction):
     metrics = GroundingMetrics(["animal"], geometry=geometry)
@@ -154,6 +156,26 @@ def test_grounding_metrics_reject_invalid_members_and_geometry(geometry, predict
         metrics.update("animal", [30, 15, 90, 45], prediction, "image.png")
     assert metrics.seen == 0
     assert metrics.prediction_counts == {"zero": 0, "one": 0, "many": 0}
+
+
+@pytest.mark.parametrize("geometry", ["box", "point"])
+def test_grounding_result_requires_only_the_selected_geometry(geometry):
+    with pytest.raises(ValueError, match="selected geometry"):
+        GroundingResult([[0, 0, 1, 1]], (120, 60), geometry, [[60, 30]])
+
+
+@pytest.mark.parametrize("geometry,response,target_box,metric", [
+    ("box", {"boxes": [{"x1": 0, "y1": 0, "x2": 0.102, "y2": 1}]},
+     [0, 0, 20.4, 10], "accuracy_iou_0.5"),
+    ("point", {"points": [{"x": 0.102, "y": 0.5}]},
+     [10.2, 0, 20.4, 10], "point_in_box_accuracy"),
+])
+def test_grounding_preserves_fractional_metric_boundaries(geometry, response, target_box, metric):
+    image = ImagePayload(np.zeros((10, 100, 3), np.uint8))
+    result = Ground(Backend(response), "animal", geometry=geometry)(image)
+    metrics = GroundingMetrics(["animal"], geometry=geometry)
+    metrics.update("animal", target_box, result, "image.png")
+    assert metrics.results_dict[metric] == 1
 
 
 def test_point_validation_counts_matches_failures_and_repeated_images(tmp_path):
@@ -249,9 +271,9 @@ def test_box_validation_counts_matches_and_failures_in_score_denominators(tmp_pa
 @pytest.mark.parametrize("overlap", [0, .5, .75, .9, 1])
 def test_grounding_uses_ordinary_iou_and_inclusive_thresholds(overlap):
     metrics = GroundingMetrics(["animal"])
-    prediction = GroundingResult((BoundingBox(0, 0, overlap * 100, 10),), (100, 10))
+    prediction = GroundingResult([[0, 0, overlap * 100, 10]], (100, 10))
     if overlap == 0:
-        prediction = GroundingResult((BoundingBox(101, 0, 110, 10),), (120, 10))
+        prediction = GroundingResult([[101, 0, 110, 10]], (120, 10))
     metrics.update("animal", [0, 0, 100, 10], prediction, "same.png")
     assert metrics.mean_iou == pytest.approx(overlap)
     for threshold in metrics.thresholds:
@@ -383,7 +405,7 @@ def test_ground_pipeline_with_declared_tuple_input():
     contract = pipeline.validate(pipeline_input_type=tuple[ImagePayload, str], strict=True)
     assert contract.input_type == tuple[ImagePayload, str]
     image = ImagePayload(np.zeros((60, 120, 3), np.uint8))
-    assert pipeline((image, "the animal")).boxes == (BoundingBox(30, 15, 90, 45),)
+    np.testing.assert_array_equal(pipeline((image, "the animal")).boxes, [[30, 15, 90, 45]])
 
 
 def test_grounding_example_defaults_to_neutral_context_and_reports_settings(tmp_path, monkeypatch, capsys):

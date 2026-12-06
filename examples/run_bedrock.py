@@ -8,6 +8,8 @@ from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter
 
+import numpy as np
+
 from ml_pipes.core import Pipeline
 from ml_pipes.vision import Decode, ImagePayload, LoadFile
 from ml_pipes.vlm import (
@@ -25,6 +27,10 @@ TASKS = {
     "answer": Answer,
 }
 DEFAULT_CONFIG = Path(__file__).with_name("image_tasks.json")
+
+
+def json_default(value):
+    return value.tolist() if isinstance(value, np.ndarray) else str(value)
 
 
 def create_backend(args: argparse.Namespace) -> PydanticAIBackend:
@@ -107,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         result["elapsed_seconds"] = perf_counter() - started
         report["results"][name] = result
 
-    serialized = json.dumps(report, indent=2, default=str)
+    serialized = json.dumps(report, indent=2, default=json_default)
     print(serialized)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

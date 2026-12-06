@@ -498,32 +498,23 @@ class GroundingMetrics(_RunMetrics):
                 raise TypeError("GroundingMetrics requires GroundingResult outputs")
             if prediction.geometry != self.geometry:
                 raise ValueError("Grounding prediction geometry differs from metric geometry")
-            if self.geometry == "box":
-                locations, other = prediction.boxes, prediction.points
-            else:
-                locations, other = prediction.points, prediction.boxes
-            if other:
-                raise ValueError("Grounding predictions may only contain the selected geometry")
+            locations = prediction.boxes if self.geometry == "box" else prediction.points
             count = len(locations)
             if count and self.geometry == "box":
-                predicted = np.array([
-                    [item.x1, item.y1, item.x2, item.y2] for item in prediction.boxes
-                ], dtype=np.float64)
-                if not np.isfinite(predicted).all() or (predicted[:, 2:] <= predicted[:, :2]).any():
+                if not np.isfinite(locations).all() or (locations[:, 2:] <= locations[:, :2]).any():
                     raise ValueError("Grounding predictions require finite positive-area boxes")
                 if count == 1:
-                    iou = float(_box_iou(box[None, :], predicted)[0, 0])
+                    iou = float(_box_iou(box[None, :], locations)[0, 0])
             elif count:
-                points = np.array([[item.x, item.y] for item in prediction.points], dtype=np.float64)
                 size = np.asarray(prediction.image_size, dtype=np.float64)
                 if (
-                    not np.isfinite(points).all() or size.shape != (2,)
+                    not np.isfinite(locations).all() or size.shape != (2,)
                     or not np.isfinite(size).all() or (size <= 0).any()
-                    or (points < 0).any() or (points > size).any()
+                    or (locations < 0).any() or (locations > size).any()
                 ):
                     raise ValueError("Grounding predictions require finite points inside the image")
                 if count == 1:
-                    point_hit = bool((points >= box[:2]).all() and (points <= box[2:]).all())
+                    point_hit = bool((locations >= box[:2]).all() and (locations <= box[2:]).all())
             self.prediction_counts[("zero", "one", "many")[min(count, 2)]] += 1
         self.support[index] += 1
         self._iou_sums[index] += iou

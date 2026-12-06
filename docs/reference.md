@@ -23,7 +23,7 @@ Import from `ml_pipes.vlm`. `model` must be a callable `ModelBackend`, normally
 Ground's `geometry` constructor setting accepts `"box"` (default) or `"point"`.
 By default, the expression guides how many locations to return.
 `single_target=True` returns one location when the model resolves a unique
-match and an empty tuple for absence or ambiguity.
+match and an empty coordinate array for absence or ambiguity.
 
 ## Task inputs
 
@@ -84,15 +84,21 @@ Import from `ml_pipes.vlm`. All result types are frozen dataclasses.
 
 | Type | Fields |
 |---|---|
-| `BoundingBox` | `x1`, `y1`, `x2`, `y2`: `float`, pixel `xyxy` |
-| `Point` | `x`, `y`: `float`, pixels |
+| `BoxInstance` | `box`: `float64` array of shape `(4,)`, pixel `xyxy`; `label`: `str` or `None` |
+| `PointInstance` | `point`: `float64` array of shape `(2,)`, pixel `xy` |
 | `ClassificationResult` | `labels: tuple[str, ...]`; `scores: Mapping[str, float]` or `None` (default) |
-| `Detection` | `label: str`; `box: BoundingBox`; `score: float` or `None` (default) |
-| `DetectionResult` | `detections: tuple[Detection, ...]`; `image_size: tuple[int, int]` |
-| `GroundingResult` | `boxes: tuple[BoundingBox, ...]`, `points: tuple[Point, ...]` (default `()`); `image_size: tuple[int, int]`; `geometry`: `"box"` (default) or `"point"` |
+| `DetectionResult` | `boxes`: `float64` array of shape `(N, 4)`; `labels: tuple[str, ...]` aligned with rows; `image_size: tuple[int, int]`; `instances: tuple[BoxInstance, ...]` |
+| `GroundingResult` | `boxes`: `float64` array of shape `(N, 4)`; `points`: `float64` array of shape `(N, 2)`; `image_size: tuple[int, int]`; `geometry`: `"box"` (default) or `"point"`; `instances`: tuple of `BoxInstance` or `PointInstance` according to `geometry` |
 | `AttributePredictionResult` | `attributes: Mapping[str, str]` |
 | `DescriptionResult` | `description: str`; nonempty, non-whitespace text |
 | `AnswerResult` | `status`: `"answered"` or `"unanswerable"`; `answer: str` or `None` in case of `unanswerable` |
+
+`DetectionResult(boxes, labels, image_size, *, usage=None)` and
+`GroundingResult(boxes, image_size, geometry="box", points=(), *, usage=None)`
+accept NumPy arrays or nested coordinate sequences. Arrays on the result and
+on its derived instances are read-only. Empty or inactive box and point
+arrays have shape `(0, 4)` and `(0, 2)`, respectively. `image_size` is
+`(width, height)`. See [coordinates and results](tasks.md#coordinates-and-results).
 
 All task results have an optional `usage` object with these fields:
 
