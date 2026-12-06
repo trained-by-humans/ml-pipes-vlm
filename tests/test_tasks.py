@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
-from dataclasses import is_dataclass
+import warnings
+from copy import deepcopy
+from dataclasses import is_dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 
@@ -23,7 +25,7 @@ from ml_pipes.validation import PipelineValidationError
 from ml_pipes.vlm import (
     Answer, AnswerResult, AttributePredictionResult, Attributes, BoxInstance,
     ClassificationResult, Classify, ClassifyMultiLabel, Describe, DescriptionResult,
-    Detect, DetectionResult, Ground, GroundingResult, PointInstance,
+    Detect, DetectionResult, Ground, GroundingResult,
     InvalidModelResponseError, ModelExecutionError, ModelResponse,
     PydanticAIBackend, ResponseConstraintError, ResponseSchemaError, ResponseSyntaxError, Usage,
 )
@@ -308,25 +310,46 @@ def test_empty_detection_is_valid(image):
     assert result.instances == ()
 
 
-def test_coordinate_results_own_read_only_snapshots():
+def test_coordinate_results_own_writable_arrays_with_independent_views():
     boxes = np.array([[20.4, 20, 120, 80]])
     points = np.array([[20.4, 30]])
     labels = ["window"]
     detection = DetectionResult(boxes, labels, (200, 100), usage=Usage(requests=1))
+    box_grounding = GroundingResult(boxes, (200, 100))
     grounding = GroundingResult((), (200, 100), geometry="point", points=points)
     boxes[:] = 0
     points[:] = 0
     labels[0] = "door"
 
     assert detection == DetectionResult([[20.4, 20, 120, 80]], ["window"], (200, 100))
+    assert box_grounding == GroundingResult([[20.4, 20, 120, 80]], (200, 100))
     assert grounding == GroundingResult((), (200, 100), geometry="point", points=[[20.4, 30]])
-    assert grounding.instances == (PointInstance(grounding.points[0]),)
-    for array, row in [(detection.boxes, detection.instances[0].box), (grounding.points, grounding.instances[0].point)]:
+    for result, array_name, row_name in (
+        (detection, "boxes", "box"), (box_grounding, "boxes", "box"), (grounding, "points", "point"),
+    ):
+        array = getattr(result, array_name)
+        instance = result.instances[0]
+        row = getattr(instance, row_name)
         assert np.shares_memory(array, row)
         assert array.dtype == row.dtype == np.float64
-        assert not array.flags.writeable
-        with pytest.raises(ValueError, match="read-only"):
-            row[0] = 0
+        row[0] = 30
+        assert array[0, 0] == 30
+        array[0, 1] = 40
+        assert row[1] == 40
+
+        shape, row_shape = array.shape, row.shape
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            array.shape = (-1,)
+            row.shape = (1, -1)
+        assert getattr(result, array_name).shape == shape
+        assert getattr(instance, row_name).shape == row_shape
+        np.testing.assert_array_equal(getattr(result.instances[0], row_name), array)
+
+        for copied in (deepcopy(result), replace(result)):
+            assert copied == result
+            getattr(copied, array_name)[0, 0] = 12
+            assert getattr(result, array_name)[0, 0] == 30
 
 
 def test_coordinate_result_constructors_reject_bad_shapes_and_label_counts():

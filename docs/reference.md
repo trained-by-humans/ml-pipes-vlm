@@ -95,10 +95,11 @@ Import from `ml_pipes.vlm`. All result types are frozen dataclasses.
 
 `DetectionResult(boxes, labels, image_size, *, usage=None)` and
 `GroundingResult(boxes, image_size, geometry="box", points=(), *, usage=None)`
-accept NumPy arrays or nested coordinate sequences. Arrays on the result and
-on its derived instances are read-only. Empty or inactive box and point
-arrays have shape `(0, 4)` and `(0, 2)`, respectively. `image_size` is
-`(width, height)`. See [coordinates and results](tasks.md#coordinates-and-results).
+accept NumPy arrays or nested coordinate sequences. Result arrays and derived
+instance rows are writable views of the same coordinates, with independent
+array shapes. Empty or inactive box and point arrays have shape `(0, 4)` and
+`(0, 2)`, respectively. `image_size` is `(width, height)`.
+See [coordinates and results](tasks.md#coordinates-and-results).
 
 All task results have an optional `usage` object with these fields:
 
