@@ -190,9 +190,11 @@ if grounding.instances:
     print(grounding.instances[0].point)
 ```
 
-Detection labels follow the box rows. Coordinates are read-only NumPy arrays.
-Use `.copy()` for in-place edits or `torch.tensor(result.boxes)` when passing
-boxes to TorchVision. For field types and empty shapes, see the
+Detection labels follow the box rows. Edits through coordinate arrays or
+instance rows update the same values. Use `.copy()` for an independent array.
+When filtering or reordering detections, select boxes and labels together.
+Use `torch.from_numpy(detection.boxes)` to share coordinates with TorchVision.
+For field types and empty shapes, see the
 [API reference](reference.md#result-types). Use [validation](validation.md)
 to measure prediction quality on labeled data.
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Literal, Protocol
+from typing import Literal, Protocol, cast
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -50,20 +50,35 @@ class ClassificationResult:
 
 
 def _coordinates(values: ArrayLike, width: int, name: str) -> NDArray[np.float64]:
-    array = np.asarray(values, dtype=np.float64)
+    array = np.array(values, dtype=np.float64, copy=True, order="C")
     if array.shape == (0,):
         array = array.reshape(0, width)
     if array.ndim != 2 or array.shape[1] != width:
         raise ValueError(f"{name} must have shape (N, {width})")
-    # Immutable backing also keeps row views read-only.
-    return np.frombuffer(array.tobytes(), dtype=np.float64).reshape(array.shape)
+    return array
+
+
+class _CoordinateView:
+    """A dataclass field with shared values and independent array metadata."""
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self._storage = f"_{name}"
+
+    def __get__(self, instance: object | None, owner: type | None = None) -> NDArray[np.float64]:
+        if instance is None:
+            # The dataclass field has no default value.
+            raise AttributeError(self._storage)
+        return getattr(instance, self._storage).view()
+
+    def __set__(self, instance: object, array: NDArray[np.float64]) -> None:
+        object.__setattr__(instance, self._storage, array.view())
 
 
 @dataclass(frozen=True, eq=False)
 class BoxInstance:
     """One pixel xyxy row and its label, when available."""
 
-    box: NDArray[np.float64]
+    box: NDArray[np.float64] = cast(NDArray[np.float64], _CoordinateView())
     label: str | None = None
 
     def __eq__(self, other: object) -> bool:
@@ -76,7 +91,7 @@ class BoxInstance:
 class PointInstance:
     """One pixel xy row."""
 
-    point: NDArray[np.float64]
+    point: NDArray[np.float64] = cast(NDArray[np.float64], _CoordinateView())
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, PointInstance):
@@ -88,7 +103,7 @@ class PointInstance:
 class DetectionResult:
     """Pixel xyxy boxes and aligned labels for one input image."""
 
-    boxes: NDArray[np.float64]
+    boxes: NDArray[np.float64] = cast(NDArray[np.float64], _CoordinateView())
     labels: tuple[str, ...]
     image_size: tuple[int, int]
     usage: Usage | None = field(default=None, kw_only=True, compare=False)
@@ -127,10 +142,10 @@ class DetectionResult:
 class GroundingResult:
     """Pixel xyxy boxes or xy points for one input image."""
 
-    boxes: NDArray[np.float64]
+    boxes: NDArray[np.float64] = cast(NDArray[np.float64], _CoordinateView())
     image_size: tuple[int, int]
     geometry: Literal["box", "point"]
-    points: NDArray[np.float64]
+    points: NDArray[np.float64] = cast(NDArray[np.float64], _CoordinateView())
     usage: Usage | None = field(default=None, kw_only=True, compare=False)
 
     def __init__(
