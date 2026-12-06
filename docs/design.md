@@ -228,7 +228,8 @@ Distinguish valid task outcomes, invalid responses, and execution failures.
 Independent predictions should not inherit conversation history.
 
 For scoring rules and run protocols, see the [validation guide](validation.md)
-and [benchmark methodology](../benchmarks/methodology.md).
+and [benchmark methodology](https://github.com/trained-by-humans/ml-pipes-vlm/blob/main/benchmarks/methodology.md).
+For results, see the [benchmark reports](https://github.com/trained-by-humans/ml-pipes-vlm/blob/main/benchmarks/README.md).
 
 ## References
 
