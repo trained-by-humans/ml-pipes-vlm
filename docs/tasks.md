@@ -191,7 +191,9 @@ if grounding.instances:
 ```
 
 Detection labels follow the box rows. Edits through coordinate arrays or
-instance rows update the same values. Use `.copy()` for an independent array.
+instance rows update the same values. Use a slice for in-place edits, for example
+`detection.boxes[:] += 1`, because result fields are frozen. Use `.copy()` for an
+independent array.
 When filtering or reordering detections, select boxes and labels together.
 Use `torch.from_numpy(detection.boxes)` to share coordinates with TorchVision.
 For field types and empty shapes, see the

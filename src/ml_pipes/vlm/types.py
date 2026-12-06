@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Literal, Protocol, cast
+from typing import Literal, Protocol, TypeVar
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -58,15 +58,23 @@ def _coordinates(values: ArrayLike, width: int, name: str) -> NDArray[np.float64
     return array
 
 
+def _coordinate_row(values: ArrayLike, width: int, name: str) -> NDArray[np.float64]:
+    row = np.asarray(values, dtype=np.float64)
+    if row.shape != (width,):
+        raise ValueError(f"{name} must have shape ({width},)")
+    if not row.flags.writeable:
+        row = row.copy()
+    return row
+
+
 class _CoordinateView:
     """A dataclass field with shared values and independent array metadata."""
 
-    def __set_name__(self, owner: type, name: str) -> None:
+    def __init__(self, name: str) -> None:
         self._storage = f"_{name}"
 
     def __get__(self, instance: object | None, owner: type | None = None) -> NDArray[np.float64]:
         if instance is None:
-            # The dataclass field has no default value.
             raise AttributeError(self._storage)
         return getattr(instance, self._storage).view()
 
@@ -74,12 +82,30 @@ class _CoordinateView:
         object.__setattr__(instance, self._storage, array.view())
 
 
-@dataclass(frozen=True, eq=False)
+_Result = TypeVar("_Result")
+
+
+def _coordinate_views(*names: str) -> Callable[[type[_Result]], type[_Result]]:
+    """Install the descriptors after dataclass has collected the required fields."""
+    def decorate(cls: type[_Result]) -> type[_Result]:
+        for name in names:
+            setattr(cls, name, _CoordinateView(name))
+        return cls
+
+    return decorate
+
+
+@_coordinate_views("box")
+@dataclass(frozen=True, eq=False, init=False)
 class BoxInstance:
     """One pixel xyxy row and its label, when available."""
 
-    box: NDArray[np.float64] = cast(NDArray[np.float64], _CoordinateView())
+    box: NDArray[np.float64]
     label: str | None = None
+
+    def __init__(self, box: ArrayLike, label: str | None = None) -> None:
+        object.__setattr__(self, "box", _coordinate_row(box, 4, "box"))
+        object.__setattr__(self, "label", label)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, BoxInstance):
@@ -87,11 +113,15 @@ class BoxInstance:
         return self.label == other.label and np.array_equal(self.box, other.box)
 
 
-@dataclass(frozen=True, eq=False)
+@_coordinate_views("point")
+@dataclass(frozen=True, eq=False, init=False)
 class PointInstance:
     """One pixel xy row."""
 
-    point: NDArray[np.float64] = cast(NDArray[np.float64], _CoordinateView())
+    point: NDArray[np.float64]
+
+    def __init__(self, point: ArrayLike) -> None:
+        object.__setattr__(self, "point", _coordinate_row(point, 2, "point"))
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, PointInstance):
@@ -99,11 +129,12 @@ class PointInstance:
         return np.array_equal(self.point, other.point)
 
 
+@_coordinate_views("boxes")
 @dataclass(frozen=True, eq=False, init=False)
 class DetectionResult:
     """Pixel xyxy boxes and aligned labels for one input image."""
 
-    boxes: NDArray[np.float64] = cast(NDArray[np.float64], _CoordinateView())
+    boxes: NDArray[np.float64]
     labels: tuple[str, ...]
     image_size: tuple[int, int]
     usage: Usage | None = field(default=None, kw_only=True, compare=False)
@@ -138,14 +169,15 @@ class DetectionResult:
         )
 
 
+@_coordinate_views("boxes", "points")
 @dataclass(frozen=True, eq=False, init=False)
 class GroundingResult:
     """Pixel xyxy boxes or xy points for one input image."""
 
-    boxes: NDArray[np.float64] = cast(NDArray[np.float64], _CoordinateView())
+    boxes: NDArray[np.float64]
     image_size: tuple[int, int]
     geometry: Literal["box", "point"]
-    points: NDArray[np.float64] = cast(NDArray[np.float64], _CoordinateView())
+    points: NDArray[np.float64]
     usage: Usage | None = field(default=None, kw_only=True, compare=False)
 
     def __init__(
