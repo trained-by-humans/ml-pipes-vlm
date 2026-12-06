@@ -26,7 +26,7 @@ from ml_pipes.vlm import (
     Answer, AnswerResult, AttributePredictionResult, Attributes, BoxInstance,
     ClassificationResult, Classify, ClassifyMultiLabel, Describe, DescriptionResult,
     Detect, DetectionResult, Ground, GroundingResult,
-    InvalidModelResponseError, ModelExecutionError, ModelResponse,
+    InvalidModelResponseError, ModelExecutionError, ModelResponse, PointInstance,
     PydanticAIBackend, ResponseConstraintError, ResponseSchemaError, ResponseSyntaxError, Usage,
 )
 from ml_pipes.vlm._images import ImageInput
@@ -350,6 +350,29 @@ def test_coordinate_results_own_writable_arrays_with_independent_views():
             assert copied == result
             getattr(copied, array_name)[0, 0] = 12
             assert getattr(result, array_name)[0, 0] == 30
+
+
+@pytest.mark.parametrize(("constructor", "field", "width"), [
+    (BoxInstance, "box", 4),
+    (PointInstance, "point", 2),
+])
+def test_coordinate_instances_normalize_standalone_rows(constructor, field, width):
+    integer_row = np.arange(width)
+    read_only_row = np.arange(width, dtype=np.float64)
+    read_only_row.flags.writeable = False
+    for values in (integer_row, read_only_row, integer_row.tolist()):
+        instance = constructor(values)
+        row = getattr(instance, field)
+        assert row.dtype == np.float64
+        np.testing.assert_array_equal(row, values)
+        row[0] = 0.5
+        assert getattr(instance, field)[0] == 0.5
+        assert values[0] == 0
+
+    with pytest.raises(ValueError, match=rf"{field} must have shape \({width},\)"):
+        constructor(np.zeros((1, width)))
+    with pytest.raises(ValueError, match=rf"{field} must have shape \({width},\)"):
+        constructor(np.zeros(width + 1))
 
 
 def test_coordinate_result_constructors_reject_bad_shapes_and_label_counts():
