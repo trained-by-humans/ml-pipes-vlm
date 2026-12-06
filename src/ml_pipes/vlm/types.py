@@ -1,15 +1,18 @@
 """Framework-independent task results and model communication contracts."""
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Literal, Protocol
 
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
 from ml_pipes.vision import ImagePayload
 
 __all__ = [
-    "BoundingBox", "Point", "ClassificationResult", "Detection", "DetectionResult",
+    "BoxInstance", "PointInstance", "ClassificationResult", "DetectionResult",
     "GroundingResult", "AttributePredictionResult", "DescriptionResult", "AnswerResult", "ResponseSpec",
     "Usage", "ModelRequest", "ModelResponse", "ModelBackend",
 ]
@@ -40,47 +43,125 @@ class Usage:
 
 
 @dataclass(frozen=True)
-class BoundingBox:
-    x1: float
-    y1: float
-    x2: float
-    y2: float
-
-
-@dataclass(frozen=True)
-class Point:
-    x: float
-    y: float
-
-
-@dataclass(frozen=True)
 class ClassificationResult:
     labels: tuple[str, ...]
     scores: Mapping[str, float] | None = None
     usage: Usage | None = field(default=None, kw_only=True, compare=False)
 
 
-@dataclass(frozen=True)
-class Detection:
-    label: str
-    box: BoundingBox
-    score: float | None = None
+def _coordinates(values: ArrayLike, width: int, name: str) -> NDArray[np.float64]:
+    array = np.asarray(values, dtype=np.float64)
+    if array.shape == (0,):
+        array = array.reshape(0, width)
+    if array.ndim != 2 or array.shape[1] != width:
+        raise ValueError(f"{name} must have shape (N, {width})")
+    # Immutable backing also keeps row views read-only.
+    return np.frombuffer(array.tobytes(), dtype=np.float64).reshape(array.shape)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
+class BoxInstance:
+    """One pixel xyxy row and its label, when available."""
+
+    box: NDArray[np.float64]
+    label: str | None = None
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, BoxInstance):
+            return NotImplemented
+        return self.label == other.label and np.array_equal(self.box, other.box)
+
+
+@dataclass(frozen=True, eq=False)
+class PointInstance:
+    """One pixel xy row."""
+
+    point: NDArray[np.float64]
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, PointInstance):
+            return NotImplemented
+        return np.array_equal(self.point, other.point)
+
+
+@dataclass(frozen=True, eq=False, init=False)
 class DetectionResult:
-    detections: tuple[Detection, ...]
+    """Pixel xyxy boxes and aligned labels for one input image."""
+
+    boxes: NDArray[np.float64]
+    labels: tuple[str, ...]
     image_size: tuple[int, int]
     usage: Usage | None = field(default=None, kw_only=True, compare=False)
 
+    def __init__(
+        self, boxes: ArrayLike, labels: Sequence[str], image_size: tuple[int, int], *,
+        usage: Usage | None = None,
+    ) -> None:
+        coordinates = _coordinates(boxes, 4, "boxes")
+        if isinstance(labels, str):
+            raise ValueError("labels must be a sequence of strings")
+        labels = tuple(labels)
+        if any(not isinstance(label, str) for label in labels):
+            raise ValueError("labels must be a sequence of strings")
+        if len(labels) != len(coordinates):
+            raise ValueError("Each box must have exactly one label")
+        object.__setattr__(self, "boxes", coordinates)
+        object.__setattr__(self, "labels", labels)
+        object.__setattr__(self, "image_size", image_size)
+        object.__setattr__(self, "usage", usage)
 
-@dataclass(frozen=True)
+    @property
+    def instances(self) -> tuple[BoxInstance, ...]:
+        return tuple(BoxInstance(box, label) for box, label in zip(self.boxes, self.labels, strict=True))
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, DetectionResult):
+            return NotImplemented
+        return (
+            self.image_size == other.image_size and self.labels == other.labels
+            and np.array_equal(self.boxes, other.boxes)
+        )
+
+
+@dataclass(frozen=True, eq=False, init=False)
 class GroundingResult:
-    boxes: tuple[BoundingBox, ...]
+    """Pixel xyxy boxes or xy points for one input image."""
+
+    boxes: NDArray[np.float64]
     image_size: tuple[int, int]
-    geometry: Literal["box", "point"] = "box"
-    points: tuple[Point, ...] = ()
+    geometry: Literal["box", "point"]
+    points: NDArray[np.float64]
     usage: Usage | None = field(default=None, kw_only=True, compare=False)
+
+    def __init__(
+        self, boxes: ArrayLike, image_size: tuple[int, int], geometry: Literal["box", "point"] = "box",
+        points: ArrayLike = (), *, usage: Usage | None = None,
+    ) -> None:
+        box_rows = _coordinates(boxes, 4, "boxes")
+        point_rows = _coordinates(points, 2, "points")
+        if geometry not in ("box", "point"):
+            raise ValueError("geometry must be 'box' or 'point'")
+        if len(point_rows if geometry == "box" else box_rows):
+            raise ValueError("Grounding results may only contain the selected geometry")
+        object.__setattr__(self, "boxes", box_rows)
+        object.__setattr__(self, "image_size", image_size)
+        object.__setattr__(self, "geometry", geometry)
+        object.__setattr__(self, "points", point_rows)
+        object.__setattr__(self, "usage", usage)
+
+    @property
+    def instances(self) -> tuple[BoxInstance, ...] | tuple[PointInstance, ...]:
+        if self.geometry == "point":
+            return tuple(PointInstance(point) for point in self.points)
+        return tuple(BoxInstance(box) for box in self.boxes)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, GroundingResult):
+            return NotImplemented
+        return (
+            self.image_size == other.image_size and self.geometry == other.geometry
+            and np.array_equal(self.boxes, other.boxes) and np.array_equal(self.points, other.points)
+        )
 
 
 @dataclass(frozen=True)

@@ -12,7 +12,7 @@ from ml_pipes.core import Pipeline
 from ml_pipes.vision import Decode, LoadFile
 from ml_pipes.vlm import PydanticAIBackend, TransformersModel
 
-from examples.run_bedrock import DEFAULT_CONFIG, TASKS, build_pipelines
+from examples.run_bedrock import DEFAULT_CONFIG, TASKS, build_pipelines, json_default
 
 
 def create_backend(args: argparse.Namespace) -> PydanticAIBackend:
@@ -96,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
             result = {"error": error_details(exc)}
         result["elapsed_seconds"] = perf_counter() - started
         report["results"][name] = result
-    serialized = json.dumps(report, indent=2, default=str)
+    serialized = json.dumps(report, indent=2, default=json_default)
     print(serialized)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

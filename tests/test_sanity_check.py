@@ -9,8 +9,8 @@ from pydantic_ai.models.function import FunctionModel
 from ml_pipes.core import Pipeline
 from ml_pipes.vision import ImagePayload
 from ml_pipes.vlm import (
-    Answer, AnswerResult, AttributePredictionResult, Attributes, BoundingBox, ClassificationResult,
-    Classify, ClassifyMultiLabel, Describe, DescriptionResult, Detect, Detection, DetectionResult, Ground,
+    Answer, AnswerResult, AttributePredictionResult, Attributes, ClassificationResult,
+    Classify, ClassifyMultiLabel, Describe, DescriptionResult, Detect, DetectionResult, Ground,
     GroundingResult, PydanticAIBackend,
 )
 
@@ -51,11 +51,8 @@ def test_tasks_with_synthetic_responses() -> None:
     expected = [
         ClassificationResult(("clean",)),
         ClassificationResult(("scratched", "stained")),
-        DetectionResult(
-            (Detection("window", BoundingBox(20, 20, 160, 90)),),
-            image_size=(200, 100),
-        ),
-        GroundingResult((BoundingBox(20, 20, 80, 90), BoundingBox(100, 20, 160, 90)), image_size=(200, 100)),
+        DetectionResult([[20, 20, 160, 90]], ("window",), image_size=(200, 100)),
+        GroundingResult([[20, 20, 80, 90], [100, 20, 160, 90]], image_size=(200, 100)),
         AttributePredictionResult({"condition": "healthy", "color": "blue"}),
         DescriptionResult("A blue window."),
         AnswerResult("answered", "blue"),

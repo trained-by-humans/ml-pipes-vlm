@@ -21,9 +21,9 @@ from ml_pipes.core import Pipeline
 from ml_pipes.vision import ImagePayload
 from ml_pipes.validation import PipelineValidationError
 from ml_pipes.vlm import (
-    Answer, AnswerResult, AttributePredictionResult, Attributes, BoundingBox,
+    Answer, AnswerResult, AttributePredictionResult, Attributes, BoxInstance,
     ClassificationResult, Classify, ClassifyMultiLabel, Describe, DescriptionResult,
-    Detect, DetectionResult, Ground, GroundingResult,
+    Detect, DetectionResult, Ground, GroundingResult, PointInstance,
     InvalidModelResponseError, ModelExecutionError, ModelResponse,
     PydanticAIBackend, ResponseConstraintError, ResponseSchemaError, ResponseSyntaxError, Usage,
 )
@@ -159,7 +159,7 @@ def test_public_exports():
 
     expected = {
         "Classify", "ClassifyMultiLabel", "Detect", "Ground", "Attributes", "Describe", "Answer",
-        "PydanticAIBackend", "TransformersModel", "BoundingBox", "Point", "ClassificationResult", "Detection",
+        "PydanticAIBackend", "TransformersModel", "BoxInstance", "PointInstance", "ClassificationResult",
         "DetectionResult", "GroundingResult", "AttributePredictionResult", "DescriptionResult", "AnswerResult",
         "ModelBackend", "ModelRequest", "ModelResponse", "ResponseSpec", "Usage",
         "InvalidModelResponseError", "ResponseSyntaxError", "ResponseSchemaError",
@@ -282,23 +282,60 @@ def test_multi_label_rejects_duplicates_and_unknown_labels(image, labels):
 
 
 def test_detect_overlapping_instances_and_pixel_conversion(image):
-    first = {"x1": 0.1, "y1": 0.2, "x2": 0.6, "y2": 0.8}
+    first = {"x1": 0.102, "y1": 0.2, "x2": 0.6, "y2": 0.8}
     second = {"x1": 0.2, "y1": 0.3, "x2": 0.8, "y2": 0.9}
+    third = {"x1": 0.3, "y1": 0.4, "x2": 0.9, "y2": 1.0}
     backend, _ = backend_for({"detections": [
         {"label": "window", "box": first},
-        {"label": "window", "box": second},
+        {"label": "door", "box": second},
+        {"label": "window", "box": third},
     ]})
-    result = Detect(backend, ["window"])(image)
+    result = Detect(backend, ["window", "door"])(image)
     assert result.image_size == (200, 100)
-    assert len(result.detections) == 2
-    assert result.detections[0].box == BoundingBox(20, 20, 120, 80)
-    assert result.detections[1].box == BoundingBox(40, 30, 160, 90)
-    assert all(item.score is None for item in result.detections)
+    assert result.labels == ("window", "door", "window")
+    np.testing.assert_array_equal(result.boxes, [[20.4, 20, 120, 80], [40, 30, 160, 90], [60, 40, 180, 100]])
+    assert result.instances == (
+        BoxInstance(result.boxes[0], "window"), BoxInstance(result.boxes[1], "door"),
+        BoxInstance(result.boxes[2], "window"),
+    )
 
 
 def test_empty_detection_is_valid(image):
     backend, _ = backend_for({"detections": []})
-    assert Detect(backend, ["window"])(image) == DetectionResult((), (200, 100))
+    result = Detect(backend, ["window"])(image)
+    assert result == DetectionResult((), (), (200, 100))
+    assert result.boxes.shape == (0, 4)
+    assert result.instances == ()
+
+
+def test_coordinate_results_own_read_only_snapshots():
+    boxes = np.array([[20.4, 20, 120, 80]])
+    points = np.array([[20.4, 30]])
+    labels = ["window"]
+    detection = DetectionResult(boxes, labels, (200, 100), usage=Usage(requests=1))
+    grounding = GroundingResult((), (200, 100), geometry="point", points=points)
+    boxes[:] = 0
+    points[:] = 0
+    labels[0] = "door"
+
+    assert detection == DetectionResult([[20.4, 20, 120, 80]], ["window"], (200, 100))
+    assert grounding == GroundingResult((), (200, 100), geometry="point", points=[[20.4, 30]])
+    assert grounding.instances == (PointInstance(grounding.points[0]),)
+    for array, row in [(detection.boxes, detection.instances[0].box), (grounding.points, grounding.instances[0].point)]:
+        assert np.shares_memory(array, row)
+        assert array.dtype == row.dtype == np.float64
+        assert not array.flags.writeable
+        with pytest.raises(ValueError, match="read-only"):
+            row[0] = 0
+
+
+def test_coordinate_result_constructors_reject_bad_shapes_and_label_counts():
+    with pytest.raises(ValueError, match=r"boxes must have shape \(N, 4\)"):
+        DetectionResult([20, 20, 120, 80], ["window"], (200, 100))
+    with pytest.raises(ValueError, match="exactly one label"):
+        DetectionResult([[20, 20, 120, 80]], ["window", "door"], (200, 100))
+    with pytest.raises(ValueError, match=r"points must have shape \(N, 2\)"):
+        GroundingResult((), (200, 100), geometry="point", points=np.empty((0, 4)))
 
 
 @pytest.mark.parametrize("box", [
@@ -331,10 +368,12 @@ def test_ground_returns_matching_boxes_in_pixels(image, count):
             {"x1": 0.2, "y1": 0.3, "x2": 0.8, "y2": 0.9},
         ][:count],
     })
-    assert Ground(backend, "the red window")(image) == GroundingResult(
-        (BoundingBox(20, 20, 120, 80), BoundingBox(40, 30, 160, 90))[:count],
-        (200, 100),
-    )
+    result = Ground(backend, "the red window")(image)
+    expected = np.array([[20, 20, 120, 80], [40, 30, 160, 90]])[:count]
+    np.testing.assert_array_equal(result.boxes, expected)
+    assert result.image_size == (200, 100)
+    assert result.points.shape == (0, 2)
+    assert result.instances == tuple(BoxInstance(row) for row in expected)
 
 
 @pytest.mark.parametrize("default", [None, "the left window"])
@@ -352,10 +391,10 @@ def test_ground_call_targets_do_not_change_configuration(image, default):
     task = Ground(backend, default, context="Resolve a whole window.", single_target=True)
     instruction = task._instruction
     targets = ["the right window", "the upper window", "the middle window"]
-    assert task((image, targets[0])).boxes == (BoundingBox(0, 0, 100, 100),)
+    np.testing.assert_array_equal(task((image, targets[0])).boxes, [[0, 0, 100, 100]])
     with pytest.raises(ResponseSchemaError):
         task((image, targets[1]))
-    assert task((image, targets[2])).boxes == (BoundingBox(0, 0, 100, 100),)
+    np.testing.assert_array_equal(task((image, targets[2])).boxes, [[0, 0, 100, 100]])
     if default is not None:
         task(image=image)
         targets.append(default)
@@ -401,7 +440,7 @@ def test_ground_rejects_nonboolean_single_target(single_target):
 
 def test_ground_tuple_requires_an_explicit_string_target(image):
     backend, calls = backend_for({"boxes": []})
-    assert Ground(backend, "the cat")(image=image).boxes == ()
+    assert Ground(backend, "the cat")(image=image).boxes.shape == (0, 4)
     with pytest.raises(ValueError, match="requires a target"):
         Ground(backend)((image, None))
     with pytest.raises(ValueError, match="requires a target"):
@@ -415,7 +454,7 @@ def test_ground_default_target_in_pipeline(image):
     contract = pipeline.validate(strict=True)
     assert contract.input_type == ImageInput | tuple[ImageInput, str]
     assert contract.output_type is GroundingResult
-    assert pipeline(image).boxes == ()
+    assert pipeline(image).boxes.shape == (0, 4)
     assert pipeline.validate(pipeline_input_type=ImagePayload, strict=True).input_type is ImagePayload
     with pytest.raises(PipelineValidationError):
         pipeline.validate(pipeline_input_type=tuple[ImagePayload, int], strict=True)
@@ -719,7 +758,7 @@ def test_ground_correction_preserves_multiple_matches(image):
         {"boxes": [left, {**right, "x2": 2}]}, {"boxes": [left, right]}, retries=1,
     )
     result = Ground(backend, "the red window", single_target=False)(image)
-    assert result.boxes == (BoundingBox(20, 20, 80, 80), BoundingBox(120, 20, 180, 80))
+    np.testing.assert_array_equal(result.boxes, [[20, 20, 80, 80], [120, 20, 180, 80]])
     assert len(calls) == result.usage.requests == 2
 
 
@@ -830,7 +869,7 @@ def test_shared_backend_does_not_share_task_schema_or_history(image):
     classify = Classify(backend, ["clean", "dirty"])
     detect = Detect(backend, ["window"])
     assert classify(image).labels == ("clean",)
-    assert detect(image).detections == ()
+    assert detect(image).instances == ()
     assert classify(image).labels == ("dirty",)
     assert [len(messages) for messages, _ in calls] == [1, 1, 1]
 

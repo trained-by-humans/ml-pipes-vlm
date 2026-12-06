@@ -15,10 +15,9 @@ from ._schemas import (
 )
 from .errors import InvalidModelResponseError
 from .types import (
-    AnswerResult, AttributePredictionResult, BoundingBox, ClassificationResult,
-    DescriptionResult, Detection, DetectionResult, GroundingResult,
-    ModelBackend, ModelRequest, ModelResponse,
-    Point, ResponseSpec,
+    AnswerResult, AttributePredictionResult, ClassificationResult,
+    DescriptionResult, DetectionResult, GroundingResult,
+    ModelBackend, ModelRequest, ModelResponse, ResponseSpec,
 )
 
 __all__ = ["Classify", "ClassifyMultiLabel", "Detect", "Ground", "Attributes", "Describe", "Answer"]
@@ -250,8 +249,8 @@ class ClassifyMultiLabel(_Task):
         return ClassificationResult(labels=tuple(response.data["labels"]), usage=response.usage)
 
 
-def _pixel_box(box: Mapping[str, float], image: ImagePayload) -> BoundingBox:
-    return BoundingBox(
+def _pixel_box(box: Mapping[str, float], image: ImagePayload) -> tuple[float, float, float, float]:
+    return (
         box["x1"] * image.width, box["y1"] * image.height,
         box["x2"] * image.width, box["y2"] * image.height,
     )
@@ -303,11 +302,10 @@ class Detect(_Task):
             raise ValueError("Detect requires labels at construction or when called")
         image = load_image(image)
         response = self._predict(image, instruction=instruction, response_spec=response_spec)
+        detections = response.data["detections"]
         return DetectionResult(
-            detections=tuple(
-                Detection(label=item["label"], box=_pixel_box(item["box"], image))
-                for item in response.data["detections"]
-            ),
+            boxes=[_pixel_box(item["box"], image) for item in detections],
+            labels=tuple(item["label"] for item in detections),
             image_size=image.size,
             usage=response.usage,
         )
@@ -401,7 +399,7 @@ class Ground(_Task):
             image_size=image.size,
             geometry=self.geometry,
             points=tuple(
-                Point(point["x"] * image.width, point["y"] * image.height)
+                (point["x"] * image.width, point["y"] * image.height)
                 for point in points
             ),
             usage=response.usage,

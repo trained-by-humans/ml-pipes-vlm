@@ -99,7 +99,7 @@ boxes = task(("image.jpg", "the two people on the right")).boxes
 
 If “the red cup” yields two boxes, the application can use both to ask for
 clarification. Use `single_target=True` for requests that expect one unique
-location. An absent or ambiguous target yields an empty tuple in that mode.
+location. An absent or ambiguous target yields an empty coordinate array in that mode.
 
 ## Attribute choices
 
@@ -171,15 +171,30 @@ supplied by the dataset.
 
 ## Coordinates and results
 
-Task results use original-image pixels, with the origin at the top left.
-Boxes use `xyxy`, and `image_size` is `(width, height)`. The framework converts
-normalized model coordinates without clipping or guessing another scale.
-Coordinates must be finite and inside the image; boxes must have positive area.
-Detection boxes may overlap.
+`Detect` and `Ground` use continuous pixels of the input image, with the origin
+at the top left. Boxes are `xyxy` rows and points are `xy` rows. The task
+converts normalized model coordinates to pixels without rounding or clipping.
+Coordinates must be finite and inside the image, and boxes must have positive
+area. Detection boxes may overlap.
 
-Valid structure does not establish visual accuracy: an empty detection list or
-a box on the wrong object can still be valid. Use [validation](validation.md)
-to measure quality on labeled data.
+```python
+from ml_pipes.vlm import Detect, Ground
+
+detection = Detect(backend, labels=["cup"])("image.jpg")
+grounding = Ground(backend, target="the left cup", geometry="point")("image.jpg")
+
+print(detection.boxes, grounding.points)
+if detection.instances:
+    print(detection.instances[0].label, detection.instances[0].box)
+if grounding.instances:
+    print(grounding.instances[0].point)
+```
+
+Detection labels follow the box rows. Coordinates are read-only NumPy arrays.
+Use `.copy()` for in-place edits or `torch.tensor(result.boxes)` when passing
+boxes to TorchVision. For field types and empty shapes, see the
+[API reference](reference.md#result-types). Use [validation](validation.md)
+to measure prediction quality on labeled data.
 
 ## Usage
 
