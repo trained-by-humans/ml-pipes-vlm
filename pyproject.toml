@@ -31,11 +31,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/trained-by-humans/vlm-tasks"
-Documentation = "https://github.com/trained-by-humans/vlm-tasks/blob/main/docs/reference.md"
-Repository = "https://github.com/trained-by-humans/vlm-tasks"
-Issues = "https://github.com/trained-by-humans/vlm-tasks/issues"
-Changelog = "https://github.com/trained-by-humans/vlm-tasks/releases"
+Homepage = "https://github.com/trained-by-humans/ml-pipes-vlm"
+Documentation = "https://github.com/trained-by-humans/ml-pipes-vlm/blob/main/docs/reference.md"
+Repository = "https://github.com/trained-by-humans/ml-pipes-vlm"
+Issues = "https://github.com/trained-by-humans/ml-pipes-vlm/issues"
+Changelog = "https://github.com/trained-by-humans/ml-pipes-vlm/releases"
 
 [project.optional-dependencies]
 validation = ["datasets[vision]>=4,<5", "PyYAML>=6"]

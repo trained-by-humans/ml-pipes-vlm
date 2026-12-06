@@ -564,8 +564,8 @@ and 4,096-token limit per request, while setting `retries` to `2`. All seven
 task variants are evaluated in a fresh run stored separately from the
 zero-retry baseline.
 
-See the [published overview table](https://github.com/Tenkei/vlm-tasks/blob/main/benchmarks/README.md)
-and the dedicated [Qwen3-VL-235B (2 retries) profile](https://github.com/Tenkei/vlm-tasks/blob/main/benchmarks/README.md#qwen3-vl-235b-2-retries)
+See the [published overview table](https://github.com/trained-by-humans/ml-pipes-vlm/blob/main/benchmarks/README.md)
+and the dedicated [Qwen3-VL-235B (2 retries) profile](https://github.com/trained-by-humans/ml-pipes-vlm/blob/main/benchmarks/README.md#qwen3-vl-235b-2-retries)
 for results.
 
 Use the environment, prepared datasets and AWS login from

@@ -67,10 +67,16 @@ For the broader roadmap, see the [task catalog](docs/design.md#task-catalog).
 
 ### Install
 
-Requires Python 3.11+. Install from a local checkout:
+Install `ml-pipes-vlm` from PyPI with Python 3.11 or later.
 
 ```bash
 python -m pip install ml-pipes-vlm
+```
+
+For the development version, install directly from GitHub.
+
+```bash
+python -m pip install git+https://github.com/trained-by-humans/ml-pipes-vlm.git
 ```
 
 ### Connect your model

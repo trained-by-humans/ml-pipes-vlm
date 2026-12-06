@@ -1,7 +1,7 @@
 # Releasing ml-pipes-vlm
 
 `ml-pipes-vlm` is an independently versioned, opt-in community distribution
-maintained in the [`vlm-tasks`](https://github.com/trained-by-humans/vlm-tasks)
+maintained in the [`ml-pipes-vlm`](https://github.com/trained-by-humans/ml-pipes-vlm)
 repository. It uses the `ml_pipes.vlm` namespace and follows the
 [verified community package policy](https://github.com/trained-by-humans/ml-pipes/blob/main/docs/verified_community_packages.md).
 Framework dependencies use `>=0.1.3,<0.2.0`; PydanticAI is pinned to the tested
@@ -39,7 +39,7 @@ Configure the TestPyPI trusted publisher with:
 
 ```text
 Owner:       trained-by-humans
-Repository:  vlm-tasks
+Repository:  ml-pipes-vlm
 Workflow:    .github/workflows/stage-release.yml
 Environment: test-pypi
 ```
@@ -57,7 +57,7 @@ configure the PyPI trusted publisher with:
 
 ```text
 Owner:       trained-by-humans
-Repository:  vlm-tasks
+Repository:  ml-pipes-vlm
 Workflow:    .github/workflows/publish-release.yml
 Environment: pypi
 ```
