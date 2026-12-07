@@ -29,7 +29,8 @@ class _Selection(_WireModel):
         return value
 
 
-class _Description(_WireModel):
+class _DescriptionSchema(_WireModel):
+    model_config = ConfigDict(title="_Description")
     description: str = Field(min_length=1)
 
     @field_validator("description")
@@ -40,12 +41,13 @@ class _Description(_WireModel):
         return value
 
 
-class _Answer(_WireModel):
+class _AnswerSchema(_WireModel):
+    model_config = ConfigDict(title="_Answer")
     status: Literal["answered", "unanswerable"]
     answer: str | None = Field(min_length=1)
 
     @model_validator(mode="after")
-    def consistent(self) -> _Answer:
+    def consistent(self) -> _AnswerSchema:
         if self.answer is not None and not self.answer.strip():
             raise ValueError("answer must be a nonempty string or null")
         if (self.status == "answered") != (self.answer is not None):
@@ -66,12 +68,13 @@ class _Box(_WireModel):
         return self
 
 
-class _Grounding(_WireModel):
+class _BoxGroundingSchema(_WireModel):
+    model_config = ConfigDict(title="_Grounding")
     status: Literal["found", "not_found", "ambiguous"]
     box: _Box | None
 
     @model_validator(mode="after")
-    def consistent(self) -> _Grounding:
+    def consistent(self) -> _BoxGroundingSchema:
         if (self.status == "found") != (self.box is not None):
             raise ValueError("A box is required exactly when status is found")
         return self
@@ -82,23 +85,24 @@ class _Point(_WireModel):
     y: float = Field(ge=0, le=1, allow_inf_nan=False)
 
 
-class _PointGrounding(_WireModel):
+class _PointGroundingSchema(_WireModel):
+    model_config = ConfigDict(title="_PointGrounding")
     status: Literal["found", "not_found", "ambiguous"]
     point: _Point | None
 
     @model_validator(mode="after")
-    def consistent(self) -> _PointGrounding:
+    def consistent(self) -> _PointGroundingSchema:
         if (self.status == "found") != (self.point is not None):
             raise ValueError("A point is required exactly when status is found")
         return self
 
 
-class _MultiBoxGrounding(_WireModel):
+class _MultiBoxGroundingSchema(_WireModel):
     model_config = ConfigDict(title="_Grounding")
     boxes: list[_Box]
 
 
-class _MultiPointGrounding(_WireModel):
+class _MultiPointGroundingSchema(_WireModel):
     model_config = ConfigDict(title="_PointGrounding")
     points: list[_Point]
 
@@ -162,18 +166,19 @@ def _label_type(choices: Mapping[str, str]):
 
 
 def description_spec() -> PredictionSpec:
-    return _spec(_Description)
+    return _spec(_DescriptionSchema)
 
 
 def answer_spec() -> PredictionSpec:
-    return _spec(_Answer)
+    return _spec(_AnswerSchema)
 
 
 def classification_spec(choices: Mapping[str, str], *, multiple: bool) -> PredictionSpec:
     label = _label_type(choices)
     model = create_model(
-        "MultiLabelPrediction" if multiple else "ClassificationPrediction",
+        "_MultiLabelSchema" if multiple else "_ClassificationSchema",
         __base__=_Selection,
+        __config__=ConfigDict(title="MultiLabelPrediction" if multiple else "ClassificationPrediction"),
         labels=(
             list[label],
             Field(min_length=0 if multiple else 1, max_length=len(choices) if multiple else 1),
@@ -190,16 +195,19 @@ def detection_spec(choices: Mapping[str, str]) -> PredictionSpec:
         box=(_Box, ...),
     )
     model = create_model(
-        "DetectionPrediction", __base__=_WireModel, detections=(list[item], ...)
+        "_DetectionSchema",
+        __base__=_WireModel,
+        __config__=ConfigDict(title="DetectionPrediction"),
+        detections=(list[item], ...),
     )
     return _spec(model)
 
 
 def grounding_spec(geometry: Literal["box", "point"], *, single_target: bool) -> PredictionSpec:
     if geometry == "point":
-        return _spec(_PointGrounding if single_target else _MultiPointGrounding)
+        return _spec(_PointGroundingSchema if single_target else _MultiPointGroundingSchema)
     if geometry == "box":
-        return _spec(_Grounding if single_target else _MultiBoxGrounding)
+        return _spec(_BoxGroundingSchema if single_target else _MultiBoxGroundingSchema)
     raise ValueError("geometry must be 'box' or 'point'")
 
 
@@ -211,6 +219,9 @@ def attributes_spec(attributes: Mapping[str, Mapping[str, str]]) -> PredictionSp
     }
     values = create_model("AttributeValues", __base__=_WireModel, **fields)
     model = create_model(
-        "AttributePrediction", __base__=_WireModel, attributes=(values, ...)
+        "_AttributesSchema",
+        __base__=_WireModel,
+        __config__=ConfigDict(title="AttributePrediction"),
+        attributes=(values, ...),
     )
     return _spec(model)

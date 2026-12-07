@@ -19,7 +19,7 @@ from ml_pipes.core import Pipeline
 from ml_pipes.validation import PipelineValidationError
 from ml_pipes.vision import ImagePayload
 from ml_pipes.vlm import (
-    Attributes, AttributePredictionResult, InvalidModelResponseError, ModelExecutionError, ModelResponse,
+    Attributes, AttributesPrediction, InvalidModelResponseError, ModelExecutionError, ModelResponse, TaskOutput,
 )
 from ml_pipes.vlm._images import ImageInput
 from ml_pipes.vlm.ops import AttributeChoices
@@ -259,9 +259,9 @@ def test_class_map_rejected_and_custom_loader_never_accesses_labels(tmp_path):
     validator.init_metrics()
     sample = dataset[0]
     validator.validate_sample(sample)
-    with pytest.raises(TypeError, match="AttributePredictionResult"):
+    with pytest.raises(TypeError, match="AttributesPrediction"):
         validator.update_metrics({}, sample)
-    validator.update_metrics(AttributePredictionResult({"material": "metal"}), sample)
+    validator.update_metrics(AttributesPrediction({"material": "metal"}), sample)
     assert validator.metrics.accuracy == 1
 
 
@@ -436,15 +436,15 @@ def test_call_attributes_override_defaults_without_mutation(configured):
     contract = pipeline.validate(strict=True)
     tuple_type = tuple[ImageInput, AttributeChoices]
     assert contract.input_type == (ImageInput | tuple_type if configured else tuple_type)
-    assert contract.output_type is AttributePredictionResult
-    assert pipeline((image, override)).attributes == {"window color": "blue", "model_config": "healthy"}
-    assert task((image, {"size": ["small", "large"]})).attributes == {"size": "large"}
+    assert contract.output_type == TaskOutput[AttributesPrediction]
+    assert pipeline((image, override)).result.attributes == {"window color": "blue", "model_config": "healthy"}
+    assert task((image, {"size": ["small", "large"]})).result.attributes == {"size": "large"}
     assert "custom blue description" in backend.calls[0].instruction
     assert "Inspect the cropped subject." in backend.calls[0].instruction
     assert set(backend.calls[0].prediction_spec.schema["$defs"]["AttributeValues"]["required"]) == set(override)
     assert (task.attributes, task.context, task._spec, task._instruction) == state
     if configured:
-        assert pipeline(image).attributes == {"material": "wood"}
+        assert pipeline(image).result.attributes == {"material": "wood"}
         assert "Constructor description" in backend.calls[-1].instruction
         assert backend.calls[-1].prediction_spec is state[2]
     else:
@@ -480,7 +480,7 @@ def test_call_specific_response_validation_and_failure_preserve_defaults():
         task((image, {"material": ["metal"]}))
     assert task._spec is original_spec and task._instruction == original_instruction
     assert task.attributes == {"material": {"wood": ""}}
-    assert task(image).attributes == {"material": "wood"}
+    assert task(image).result.attributes == {"material": "wood"}
     assert backend.calls[0].prediction_spec.schema != backend.calls[1].prediction_spec.schema
 
 
@@ -493,7 +493,7 @@ def test_dynamic_attributes_pipeline_composition():
 
     pipeline = Pipeline([supply_attributes, task])
     assert pipeline.validate(strict=True).input_type is ImagePayload
-    assert pipeline(ImagePayload(np.zeros((2, 2, 3), np.uint8))).attributes == {"material": "wood"}
+    assert pipeline(ImagePayload(np.zeros((2, 2, 3), np.uint8))).result.attributes == {"material": "wood"}
 
     def supply_image(image: ImagePayload) -> ImagePayload:
         return image

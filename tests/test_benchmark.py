@@ -60,7 +60,7 @@ def test_benchmark_retains_usage_and_raw_text_for_invalid_predictions(monkeypatc
     image = np.zeros((2, 3, 3), dtype=np.uint8)
     with pytest.raises(error_type):
         task(image)
-    assert task(image).labels == ("cat",)
+    assert task(image).result.labels == ("cat",)
     records = [json.loads(line) for line in stream.getvalue().splitlines()]
     assert records[0]["error"]["type"] == error_type.__name__
     assert records[0]["generations"][0]["raw_text"] == raw_text
@@ -74,7 +74,7 @@ def test_benchmark_retains_usage_and_raw_text_for_invalid_predictions(monkeypatc
     replay = Classify(ReplayBackend(records), labels=["cat", "dog"])
     with pytest.raises(error_type):
         replay(image)
-    assert replay(image).labels == ("cat",)
+    assert replay(image).result.labels == ("cat",)
     # Original benchmark journals keep their historical base exception type.
     records[0]["error"]["type"] = "InvalidModelResponseError"
     with pytest.raises(InvalidModelResponseError):
@@ -120,7 +120,7 @@ def test_local_benchmark_counts_every_correction_request(monkeypatch, succeeds):
     task = Classify(backend, labels=["cat"])
     image = np.zeros((2, 3, 3), dtype=np.uint8)
     if succeeds:
-        assert task(image).labels == ("cat",)
+        assert task(image).result.labels == ("cat",)
     else:
         with pytest.raises(ResponseSyntaxError):
             task(image)

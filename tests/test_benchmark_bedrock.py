@@ -31,7 +31,7 @@ def test_multi_image_bedrock_sends_ordered_attachments_in_one_converse_request()
     task = Classify(PydanticAIBackend(model), labels=["cat", "dog"])
     with stubber:
         batch = task([np.zeros((2, 3, 3), dtype=np.uint8), np.zeros((4, 5, 3), dtype=np.uint8)])
-    assert [result.labels for result in batch.results] == [("cat",), ("dog",)]
+    assert [result.labels for result in batch.result] == [("cat",), ("dog",)]
     assert batch.usage.total_tokens == 150
     request, = requests
     message, = request["messages"]
@@ -73,7 +73,7 @@ def test_bedrock_benchmark_counts_invalid_output_and_preserves_prompt_schema(mod
     with stubber:
         with pytest.raises(InvalidModelResponseError):
             task(image)
-        assert task(image).labels == ("cat",)
+        assert task(image).result.labels == ("cat",)
     records = [json.loads(line) for line in stream.getvalue().splitlines()]
     assert records[0]["generations"][0]["raw_text"] == "not JSON"
     usage = usage_summary(model.generations, backend.index)
@@ -119,7 +119,7 @@ def test_native_benchmark_sends_schema_and_keeps_original_value_validation(geome
     backend = InfrastructureCheckedBackend(PydanticAIBackend(model, output_mode="native", retries=0), stream)
     task = Ground(backend, target="the cat", geometry=geometry, single_target=False)
     with stubber:
-        assert len(getattr(task(np.zeros((2, 3, 3), dtype=np.uint8)), field)) == 2
+        assert len(getattr(task(np.zeros((2, 3, 3), dtype=np.uint8)).result, field)) == 2
         with pytest.raises(ResponseConstraintError, match=rf"{field}\.1"):
             task(np.zeros((2, 3, 3), dtype=np.uint8))
     calls = [json.loads(line) for line in stream.getvalue().splitlines()]
@@ -158,7 +158,7 @@ def test_bedrock_benchmark_passes_adaptive_thinking_without_temperature():
                         client, "global.anthropic.claude-fable-5-2")
     backend = InfrastructureCheckedBackend(PydanticAIBackend(model, retries=0), StringIO())
     with stubber:
-        assert Classify(backend, labels=["cat"])(np.zeros((2, 3, 3), dtype=np.uint8)).labels == ("cat",)
+        assert Classify(backend, labels=["cat"])(np.zeros((2, 3, 3), dtype=np.uint8)).result.labels == ("cat",)
     request, = requests
     assert request["inferenceConfig"] == {"maxTokens": 4096}
     assert request["additionalModelRequestFields"]["thinking"] == {"type": "adaptive"}
@@ -208,7 +208,7 @@ def test_bedrock_correction_requests_include_all_usage_and_history(succeeds):
     with stubber:
         task = Classify(backend, labels=["cat"])
         if succeeds:
-            assert task(np.zeros((2, 3, 3), dtype=np.uint8)).labels == ("cat",)
+            assert task(np.zeros((2, 3, 3), dtype=np.uint8)).result.labels == ("cat",)
         else:
             with pytest.raises(InvalidModelResponseError):
                 task(np.zeros((2, 3, 3), dtype=np.uint8))

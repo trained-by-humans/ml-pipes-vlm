@@ -1,7 +1,7 @@
-"""Framework-independent task results and model communication contracts."""
+"""Framework-independent task outputs and model communication contracts."""
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Generic, Literal, Protocol, TypeVar
@@ -12,9 +12,9 @@ from numpy.typing import ArrayLike, NDArray
 from ml_pipes.vision import ImagePayload
 
 __all__ = [
-    "BoxInstance", "PointInstance", "ClassificationResult", "DetectionResult",
-    "GroundingResult", "AttributePredictionResult", "DescriptionResult", "AnswerResult", "PredictionSpec",
-    "Usage", "BatchResult", "ModelRequest", "ModelResponse", "ModelBackend",
+    "BoxInstance", "PointInstance", "ClassificationPrediction", "DetectionPrediction",
+    "GroundingPrediction", "AttributesPrediction", "DescriptionPrediction", "AnswerPrediction",
+    "TaskOutput", "Usage", "PredictionSpec", "ModelRequest", "ModelResponse", "ModelBackend",
 ]
 
 
@@ -42,22 +42,25 @@ class Usage:
         return self.input_tokens + self.output_tokens
 
 
-_Item = TypeVar("_Item", covariant=True)
+_Value = TypeVar("_Value", covariant=True)
 
 
 @dataclass(frozen=True)
-class BatchResult(Generic[_Item]):
-    """Per-image results in input order and usage for their shared request."""
+class TaskOutput(Generic[_Value]):
+    """Predictions and usage for a complete task call."""
 
-    results: tuple[_Item, ...]
+    result: _Value
     usage: Usage | None = field(default=None, kw_only=True, compare=False)
 
+    def __iter__(self) -> Iterator[_Value | Usage | None]:
+        yield self.result
+        yield self.usage
+
 
 @dataclass(frozen=True)
-class ClassificationResult:
+class ClassificationPrediction:
     labels: tuple[str, ...]
     scores: Mapping[str, float] | None = None
-    usage: Usage | None = field(default=None, kw_only=True, compare=False)
 
 
 def _coordinates(values: ArrayLike, width: int, name: str) -> NDArray[np.float64]:
@@ -142,17 +145,15 @@ class PointInstance:
 
 @_coordinate_views("boxes")
 @dataclass(frozen=True, eq=False, init=False)
-class DetectionResult:
+class DetectionPrediction:
     """Pixel xyxy boxes and aligned labels for one input image."""
 
     boxes: NDArray[np.float64]
     labels: tuple[str, ...]
     image_size: tuple[int, int]
-    usage: Usage | None = field(default=None, kw_only=True, compare=False)
 
     def __init__(
-        self, boxes: ArrayLike, labels: Sequence[str], image_size: tuple[int, int], *,
-        usage: Usage | None = None,
+        self, boxes: ArrayLike, labels: Sequence[str], image_size: tuple[int, int],
     ) -> None:
         coordinates = _coordinates(boxes, 4, "boxes")
         if isinstance(labels, str):
@@ -165,14 +166,13 @@ class DetectionResult:
         object.__setattr__(self, "boxes", coordinates)
         object.__setattr__(self, "labels", labels)
         object.__setattr__(self, "image_size", image_size)
-        object.__setattr__(self, "usage", usage)
 
     @property
     def instances(self) -> tuple[BoxInstance, ...]:
         return tuple(BoxInstance(box, label) for box, label in zip(self.boxes, self.labels, strict=True))
 
     def __eq__(self, other: object) -> bool:
-        if not isinstance(other, DetectionResult):
+        if not isinstance(other, DetectionPrediction):
             return NotImplemented
         return (
             self.image_size == other.image_size and self.labels == other.labels
@@ -182,18 +182,17 @@ class DetectionResult:
 
 @_coordinate_views("boxes", "points")
 @dataclass(frozen=True, eq=False, init=False)
-class GroundingResult:
+class GroundingPrediction:
     """Pixel xyxy boxes or xy points for one input image."""
 
     boxes: NDArray[np.float64]
     image_size: tuple[int, int]
     geometry: Literal["box", "point"]
     points: NDArray[np.float64]
-    usage: Usage | None = field(default=None, kw_only=True, compare=False)
 
     def __init__(
         self, boxes: ArrayLike, image_size: tuple[int, int], geometry: Literal["box", "point"] = "box",
-        points: ArrayLike = (), *, usage: Usage | None = None,
+        points: ArrayLike = (),
     ) -> None:
         box_rows = _coordinates(boxes, 4, "boxes")
         point_rows = _coordinates(points, 2, "points")
@@ -205,7 +204,6 @@ class GroundingResult:
         object.__setattr__(self, "image_size", image_size)
         object.__setattr__(self, "geometry", geometry)
         object.__setattr__(self, "points", point_rows)
-        object.__setattr__(self, "usage", usage)
 
     @property
     def instances(self) -> tuple[BoxInstance, ...] | tuple[PointInstance, ...]:
@@ -214,7 +212,7 @@ class GroundingResult:
         return tuple(BoxInstance(box) for box in self.boxes)
 
     def __eq__(self, other: object) -> bool:
-        if not isinstance(other, GroundingResult):
+        if not isinstance(other, GroundingPrediction):
             return NotImplemented
         return (
             self.image_size == other.image_size and self.geometry == other.geometry
@@ -223,22 +221,19 @@ class GroundingResult:
 
 
 @dataclass(frozen=True)
-class AttributePredictionResult:
+class AttributesPrediction:
     attributes: Mapping[str, str]
-    usage: Usage | None = field(default=None, kw_only=True, compare=False)
 
 
 @dataclass(frozen=True)
-class DescriptionResult:
+class DescriptionPrediction:
     description: str
-    usage: Usage | None = field(default=None, kw_only=True, compare=False)
 
 
 @dataclass(frozen=True)
-class AnswerResult:
+class AnswerPrediction:
     status: Literal["answered", "unanswerable"]
     answer: str | None
-    usage: Usage | None = field(default=None, kw_only=True, compare=False)
 
 
 @dataclass(frozen=True)

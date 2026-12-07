@@ -20,14 +20,15 @@ from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.usage import RequestUsage
 
 from ml_pipes.core import Operator, Pipeline
+from ml_pipes.standard import Gather, Map, Scatter
 from ml_pipes.vision import ImagePayload
 from ml_pipes.validation import PipelineValidationError
 from ml_pipes.vlm import (
-    Answer, AnswerResult, AttributePredictionResult, Attributes, BatchResult, BoxInstance,
-    ClassificationResult, Classify, ClassifyMultiLabel, Describe, DescriptionResult,
-    Detect, DetectionResult, Ground, GroundingResult,
+    Answer, AnswerPrediction, Attributes, AttributesPrediction, BoxInstance,
+    ClassificationPrediction, Classify, ClassifyMultiLabel, Describe, DescriptionPrediction,
+    Detect, DetectionPrediction, Ground, GroundingPrediction,
     InvalidModelResponseError, ModelExecutionError, ModelRequest, ModelResponse, PointInstance,
-    PydanticAIBackend, ResponseConstraintError, ResponseSchemaError, ResponseSyntaxError, Usage,
+    PydanticAIBackend, ResponseConstraintError, ResponseSchemaError, ResponseSyntaxError, TaskOutput, Usage,
 )
 from ml_pipes.vlm._images import ImageInput
 from ml_pipes.vlm.ops import AttributeChoices, LabelChoices
@@ -68,16 +69,16 @@ def backend_for(*responses, retries=0, output_mode="prompted"):
 
 
 @pytest.mark.parametrize(("task", "payload", "result_type"), [
-    (lambda b: Classify(b, ["cat"]), {"labels": ["cat"]}, ClassificationResult),
-    (lambda b: ClassifyMultiLabel(b, ["cat"]), {"labels": []}, ClassificationResult),
+    (lambda b: Classify(b, ["cat"]), {"labels": ["cat"]}, ClassificationPrediction),
+    (lambda b: ClassifyMultiLabel(b, ["cat"]), {"labels": []}, ClassificationPrediction),
     (lambda b: Detect(b, ["cat"]), {"detections": [{"label": "cat", "box": {
         "x1": .1, "y1": .2, "x2": .6, "y2": .8,
-    }}]}, DetectionResult),
-    (lambda b: Ground(b, "cat", geometry="point"), {"points": [{"x": .25, "y": .5}]}, GroundingResult),
-    (lambda b: Ground(b, "cat", geometry="point", single_target=True), {"status": "not_found", "point": None}, GroundingResult),
-    (lambda b: Attributes(b, {"color": ["red"]}), {"attributes": {"color": "red"}}, AttributePredictionResult),
-    (Describe, {"description": "A cat."}, DescriptionResult),
-    (lambda b: Answer(b, "What is it?"), {"status": "answered", "answer": "cat"}, AnswerResult),
+    }}]}, DetectionPrediction),
+    (lambda b: Ground(b, "cat", geometry="point"), {"points": [{"x": .25, "y": .5}]}, GroundingPrediction),
+    (lambda b: Ground(b, "cat", geometry="point", single_target=True), {"status": "not_found", "point": None}, GroundingPrediction),
+    (lambda b: Attributes(b, {"color": ["red"]}), {"attributes": {"color": "red"}}, AttributesPrediction),
+    (Describe, {"description": "A cat."}, DescriptionPrediction),
+    (lambda b: Answer(b, "What is it?"), {"status": "answered", "answer": "cat"}, AnswerPrediction),
 ])
 def test_multi_image_tasks_match_single_results_and_contracts(image, task, payload, result_type):
     other = ImagePayload(np.zeros((24, 32, 3), dtype=np.uint8))
@@ -87,17 +88,18 @@ def test_multi_image_tasks_match_single_results_and_contracts(image, task, paylo
     )
     operator = task(backend)
     pipeline = Pipeline([operator])
-    assert pipeline.validate(strict=True).output_type is result_type
-    assert pipeline.validate(pipeline_input_type=list[ImagePayload], strict=True).output_type == BatchResult[result_type]
-    expected = (pipeline(image), pipeline(other))
+    assert pipeline.validate(strict=True).output_type == TaskOutput[result_type]
+    assert pipeline.validate(pipeline_input_type=list[ImagePayload], strict=True).output_type == TaskOutput[list[result_type]]
+    expected = [pipeline(image).result, pipeline(other).result]
     grouped = pipeline([image, other])
-    assert isinstance(grouped, BatchResult)
-    assert grouped.results == expected
-    assert grouped.usage.requests == 1
-    assert all(item.usage is None for item in grouped.results)
+    assert isinstance(grouped, TaskOutput)
+    predictions, usage = grouped
+    assert predictions == expected
+    assert predictions is grouped.result and usage is grouped.usage
+    assert usage.requests == 1
     singleton = pipeline([image])
-    assert singleton.results == expected[:1]
-    assert singleton.usage.requests == 1 and singleton.results[0].usage is None
+    assert singleton.result == expected[:1]
+    assert singleton.usage.requests == 1
     assert [part.content for part in calls[3][0][0].parts] == [part.content for part in calls[0][0][0].parts]
     parts = [part.content for message in calls[2][0] for part in message.parts if isinstance(part, UserPromptPart)]
     assert len(parts) == 1
@@ -117,7 +119,7 @@ def test_multi_image_tasks_match_single_results_and_contracts(image, task, paylo
 def test_multi_image_override_is_shared(image, task, settings, instruction, payload):
     backend, calls = backend_for({"results": [{"image_id": "im01", **payload}, {"image_id": "im02", **payload}]})
     operator = task(backend, context="Focus on the table.")
-    assert len(operator(([image, image], settings)).results) == 2
+    assert len(operator(([image, image], settings)).result) == 2
     prompt = next(part.content for message in calls[0][0] for part in message.parts if isinstance(part, UserPromptPart))
     assert prompt[0].count(instruction) == 1
     assert prompt[0].count("Focus on the table.") == 1
@@ -132,21 +134,22 @@ def test_batch_pipeline_composes_with_typed_producer_and_consumer(image):
         def __call__(self, value: ImagePayload) -> list[ImagePayload]:
             return [value, value]
 
-    @Operator
-    class CollectLabels:
-        def __call__(self, value: BatchResult[ClassificationResult]) -> list[str]:
-            return [item.labels[0] for item in value.results]
+    def unwrap(output: TaskOutput[list[ClassificationPrediction]]) -> list[ClassificationPrediction]:
+        return output.result
+
+    def label(prediction: ClassificationPrediction) -> str:
+        return prediction.labels[0]
 
     backend, _ = backend_for({"results": [
         {"image_id": "im02", "labels": ["dirty"]}, {"image_id": "im01", "labels": ["clean"]},
     ]})
     task = Classify(backend, ["clean", "dirty"])
-    pipeline = Pipeline([Duplicate(), task, CollectLabels()])
+    pipeline = Pipeline([Duplicate(), task, Map(unwrap), Scatter(max_concurrency=1), Map(label), Gather()])
     assert pipeline.validate(strict=True).output_type == list[str]
     assert pipeline(image) == ["clean", "dirty"]
-    assert Pipeline([task]).validate(pipeline_input_type=tuple[list[ImagePayload], list[str]], strict=True).output_type == BatchResult[ClassificationResult]
+    assert Pipeline([task]).validate(pipeline_input_type=tuple[list[ImagePayload], list[str]], strict=True).output_type == TaskOutput[list[ClassificationPrediction]]
     with pytest.raises(PipelineValidationError):
-        Pipeline([task, CollectLabels()]).validate(pipeline_input_type=ImagePayload, strict=True)
+        Pipeline([task, Map(unwrap)]).validate(pipeline_input_type=ImagePayload, strict=True)
     with pytest.raises(PipelineValidationError):
         Pipeline([task]).validate(pipeline_input_type=list[int], strict=True)
 
@@ -170,7 +173,7 @@ def test_multi_image_uses_configured_output_mode(image, output_mode):
     backend, calls = backend_for({"results": [
         {"image_id": "im01", "labels": ["clean"]}, {"image_id": "im02", "labels": ["clean"]},
     ]}, output_mode=output_mode)
-    assert Classify(backend, ["clean"])([image, image]).results[0].labels == ("clean",)
+    assert Classify(backend, ["clean"])([image, image]).result[0].labels == ("clean",)
     assert len(calls) == 1
 
 
@@ -207,14 +210,14 @@ def test_custom_backends_can_accept_or_reject_multiple_images(image):
             return ModelResponse(({"labels": ["clean"]}, {"labels": ["dirty"]}))
 
     task = Classify(SingleImageBackend(), ["clean"])
-    assert task(image).labels == ("clean",)
-    assert task([image]).results == (ClassificationResult(("clean",)),)
+    assert task(image).result.labels == ("clean",)
+    assert task([image]).result == [ClassificationPrediction(("clean",))]
     with pytest.raises(ValueError, match="supports one image"):
         task([image, other])
     with pytest.raises(ValueError, match="at least one image"):
         task([])
     batch = Classify(MultiImageBackend(), ["clean", "dirty"])([image, other])
-    assert [item.labels for item in batch.results] == [("clean",), ("dirty",)]
+    assert [item.labels for item in batch.result] == [("clean",), ("dirty",)]
 
 
 @pytest.mark.parametrize(("predictions", "error"), [
@@ -339,9 +342,9 @@ def test_public_exports():
 
     expected = {
         "Classify", "ClassifyMultiLabel", "Detect", "Ground", "Attributes", "Describe", "Answer",
-        "PydanticAIBackend", "TransformersModel", "BoxInstance", "PointInstance", "ClassificationResult",
-        "DetectionResult", "GroundingResult", "AttributePredictionResult", "DescriptionResult", "AnswerResult",
-        "ModelBackend", "ModelRequest", "ModelResponse", "PredictionSpec", "BatchResult", "Usage",
+        "PydanticAIBackend", "TransformersModel", "BoxInstance", "PointInstance", "ClassificationPrediction",
+        "DetectionPrediction", "GroundingPrediction", "AttributesPrediction", "DescriptionPrediction", "AnswerPrediction",
+        "ModelBackend", "ModelRequest", "ModelResponse", "PredictionSpec", "TaskOutput", "Usage",
         "InvalidModelResponseError", "ResponseSyntaxError", "ResponseSchemaError",
         "ResponseConstraintError", "ModelExecutionError",
     }
@@ -356,8 +359,8 @@ def test_classification_context_descriptions_and_scores(image):
         {"clean": "No visible residue", "dirty": "Visible dirt"},
         context="Assess the visible windows.",
     )
-    result = op(image)
-    assert result == ClassificationResult(("dirty",))
+    result = op(image).result
+    assert result == ClassificationPrediction(("dirty",))
     assert result.scores is None
     from pydantic_ai.messages import BinaryContent, UserPromptPart
     content = [
@@ -422,7 +425,7 @@ def test_label_tasks_reject_malformed_tuples_before_inference(image, task_type, 
     assert not calls
 
 
-@pytest.mark.parametrize("task_type,result_type", [(Classify, ClassificationResult), (Detect, DetectionResult)])
+@pytest.mark.parametrize("task_type,result_type", [(Classify, ClassificationPrediction), (Detect, DetectionPrediction)])
 @pytest.mark.parametrize("configured", [False, True])
 def test_label_task_pipeline_contracts(task_type, result_type, configured):
     backend, _ = backend_for({})
@@ -430,7 +433,7 @@ def test_label_task_pipeline_contracts(task_type, result_type, configured):
     contract = pipeline.validate(strict=True)
     expected = ImageInput | tuple[ImageInput, LabelChoices] if configured else tuple[ImageInput, LabelChoices]
     assert contract.input_type == expected
-    assert contract.output_type is result_type
+    assert contract.output_type == TaskOutput[result_type]
     pipeline.validate(pipeline_input_type=tuple[ImagePayload, list[str]], strict=True)
     with pytest.raises(PipelineValidationError):
         pipeline.validate(pipeline_input_type=tuple[ImagePayload, int], strict=True)
@@ -450,7 +453,7 @@ def test_single_label_requires_exactly_one_allowed_label(image, labels):
 @pytest.mark.parametrize("labels", [[], ["scratched"], ["scratched", "stained"]])
 def test_multi_label_accepts_independent_selections(image, labels):
     backend, _ = backend_for({"labels": labels})
-    result = ClassifyMultiLabel(backend, ["scratched", "stained"])(image)
+    result = ClassifyMultiLabel(backend, ["scratched", "stained"])(image).result
     assert result.labels == tuple(labels)
 
 
@@ -470,7 +473,7 @@ def test_detect_overlapping_instances_and_pixel_conversion(image):
         {"label": "door", "box": second},
         {"label": "window", "box": third},
     ]})
-    result = Detect(backend, ["window", "door"])(image)
+    result = Detect(backend, ["window", "door"])(image).result
     assert result.image_size == (200, 100)
     assert result.labels == ("window", "door", "window")
     np.testing.assert_array_equal(result.boxes, [[20.4, 20, 120, 80], [40, 30, 160, 90], [60, 40, 180, 100]])
@@ -482,8 +485,8 @@ def test_detect_overlapping_instances_and_pixel_conversion(image):
 
 def test_empty_detection_is_valid(image):
     backend, _ = backend_for({"detections": []})
-    result = Detect(backend, ["window"])(image)
-    assert result == DetectionResult((), (), (200, 100))
+    result = Detect(backend, ["window"])(image).result
+    assert result == DetectionPrediction((), (), (200, 100))
     assert result.boxes.shape == (0, 4)
     assert result.instances == ()
 
@@ -492,16 +495,16 @@ def test_coordinate_results_own_writable_arrays_with_independent_views():
     boxes = np.array([[20.4, 20, 120, 80]])
     points = np.array([[20.4, 30]])
     labels = ["window"]
-    detection = DetectionResult(boxes, labels, (200, 100), usage=Usage(requests=1))
-    box_grounding = GroundingResult(boxes, (200, 100))
-    grounding = GroundingResult((), (200, 100), geometry="point", points=points)
+    detection = DetectionPrediction(boxes, labels, (200, 100))
+    box_grounding = GroundingPrediction(boxes, (200, 100))
+    grounding = GroundingPrediction((), (200, 100), geometry="point", points=points)
     boxes[:] = 0
     points[:] = 0
     labels[0] = "door"
 
-    assert detection == DetectionResult([[20.4, 20, 120, 80]], ["window"], (200, 100))
-    assert box_grounding == GroundingResult([[20.4, 20, 120, 80]], (200, 100))
-    assert grounding == GroundingResult((), (200, 100), geometry="point", points=[[20.4, 30]])
+    assert detection == DetectionPrediction([[20.4, 20, 120, 80]], ["window"], (200, 100))
+    assert box_grounding == GroundingPrediction([[20.4, 20, 120, 80]], (200, 100))
+    assert grounding == GroundingPrediction((), (200, 100), geometry="point", points=[[20.4, 30]])
     for result, array_name, row_name in (
         (detection, "boxes", "box"), (box_grounding, "boxes", "box"), (grounding, "points", "point"),
     ):
@@ -555,11 +558,11 @@ def test_coordinate_instances_normalize_standalone_rows(constructor, field, widt
 
 def test_coordinate_result_constructors_reject_bad_shapes_and_label_counts():
     with pytest.raises(ValueError, match=r"boxes must have shape \(N, 4\)"):
-        DetectionResult([20, 20, 120, 80], ["window"], (200, 100))
+        DetectionPrediction([20, 20, 120, 80], ["window"], (200, 100))
     with pytest.raises(ValueError, match="exactly one label"):
-        DetectionResult([[20, 20, 120, 80]], ["window", "door"], (200, 100))
+        DetectionPrediction([[20, 20, 120, 80]], ["window", "door"], (200, 100))
     with pytest.raises(ValueError, match=r"points must have shape \(N, 2\)"):
-        GroundingResult((), (200, 100), geometry="point", points=np.empty((0, 4)))
+        GroundingPrediction((), (200, 100), geometry="point", points=np.empty((0, 4)))
 
 
 @pytest.mark.parametrize("box", [
@@ -592,7 +595,7 @@ def test_ground_returns_matching_boxes_in_pixels(image, count):
             {"x1": 0.2, "y1": 0.3, "x2": 0.8, "y2": 0.9},
         ][:count],
     })
-    result = Ground(backend, "the red window")(image)
+    result = Ground(backend, "the red window")(image).result
     expected = np.array([[20, 20, 120, 80], [40, 30, 160, 90]])[:count]
     np.testing.assert_array_equal(result.boxes, expected)
     assert result.image_size == (200, 100)
@@ -615,10 +618,10 @@ def test_ground_call_targets_do_not_change_configuration(image, default):
     task = Ground(backend, default, context="Resolve a whole window.", single_target=True)
     instruction = task._instruction
     targets = ["the right window", "the upper window", "the middle window"]
-    np.testing.assert_array_equal(task((image, targets[0])).boxes, [[0, 0, 100, 100]])
+    np.testing.assert_array_equal(task((image, targets[0])).result.boxes, [[0, 0, 100, 100]])
     with pytest.raises(ResponseSchemaError):
         task((image, targets[1]))
-    np.testing.assert_array_equal(task((image, targets[2])).boxes, [[0, 0, 100, 100]])
+    np.testing.assert_array_equal(task((image, targets[2])).result.boxes, [[0, 0, 100, 100]])
     if default is not None:
         task(image=image)
         targets.append(default)
@@ -664,7 +667,7 @@ def test_ground_rejects_nonboolean_single_target(single_target):
 
 def test_ground_tuple_requires_an_explicit_string_target(image):
     backend, calls = backend_for({"boxes": []})
-    assert Ground(backend, "the cat")(image=image).boxes.shape == (0, 4)
+    assert Ground(backend, "the cat")(image=image).result.boxes.shape == (0, 4)
     with pytest.raises(ValueError, match="requires a target"):
         Ground(backend)((image, None))
     with pytest.raises(ValueError, match="requires a target"):
@@ -677,8 +680,8 @@ def test_ground_default_target_in_pipeline(image):
     pipeline = Pipeline([Ground(backend, "the cat")])
     contract = pipeline.validate(strict=True)
     assert contract.input_type == ImageInput | tuple[ImageInput, str]
-    assert contract.output_type is GroundingResult
-    assert pipeline(image).boxes.shape == (0, 4)
+    assert contract.output_type == TaskOutput[GroundingPrediction]
+    assert pipeline(image).result.boxes.shape == (0, 4)
     assert pipeline.validate(pipeline_input_type=ImagePayload, strict=True).input_type is ImagePayload
     with pytest.raises(PipelineValidationError):
         pipeline.validate(pipeline_input_type=tuple[ImagePayload, int], strict=True)
@@ -694,8 +697,8 @@ def test_ground_dynamic_target_in_pipeline(image, default):
     pipeline = Pipeline([supply_target, Ground(backend, default)])
     contract = pipeline.validate(strict=True)
     assert contract.input_type is ImagePayload
-    assert contract.output_type is GroundingResult
-    assert pipeline(image) == GroundingResult((), (200, 100))
+    assert contract.output_type == TaskOutput[GroundingPrediction]
+    assert pipeline(image).result == GroundingPrediction((), (200, 100))
     assert len(calls) == 1
 
 
@@ -704,8 +707,8 @@ def test_ground_without_default_requires_target_in_pipeline(image):
     pipeline = Pipeline([Ground(backend)])
     contract = pipeline.validate(strict=True)
     assert contract.input_type == tuple[ImageInput, str]
-    assert contract.output_type is GroundingResult
-    assert pipeline((image, "the window")) == GroundingResult((), (200, 100))
+    assert contract.output_type == TaskOutput[GroundingPrediction]
+    assert pipeline((image, "the window")).result == GroundingPrediction((), (200, 100))
     with pytest.raises(PipelineValidationError):
         pipeline.validate(pipeline_input_type=ImagePayload, strict=True)
     with pytest.raises(PipelineValidationError):
@@ -744,7 +747,7 @@ def test_single_target_ground_requires_a_box_consistent_with_status(image, data,
 @pytest.mark.parametrize("status", ["not_found", "ambiguous"])
 def test_single_target_ground_returns_empty_collections_without_a_unique_match(image, geometry, status):
     backend, _ = backend_for({"status": status, geometry: None})
-    assert Ground(backend, "the window", geometry=geometry, single_target=True)(image) == GroundingResult(
+    assert Ground(backend, "the window", geometry=geometry, single_target=True)(image).result == GroundingPrediction(
         (), (200, 100), geometry=geometry,
     )
 
@@ -755,8 +758,8 @@ def test_attributes_require_exact_choices_and_support_arbitrary_names(image):
     result = Attributes(backend, {
         "window color": ["blue", "red"],
         "model_config": {"healthy": "Undamaged", "damaged": "Visible damage"},
-    }, context="Assess the window.")(image)
-    assert result == AttributePredictionResult(values)
+    }, context="Assess the window.")(image).result
+    assert result == AttributesPrediction(values)
 
 
 @pytest.mark.parametrize("values", [
@@ -781,7 +784,7 @@ def test_describe_preserves_wording_and_context(image):
         return ModelResponse(({"description": description},))
 
     task = Describe(backend, context="Describe the chair and any visible text.")
-    assert task(image) == DescriptionResult(description)
+    assert task(image).result == DescriptionPrediction(description)
     assert requests[0].images[0] is image
     assert "Context: Describe the chair and any visible text." in requests[0].instruction
 
@@ -799,12 +802,12 @@ def test_describe_validates_custom_backend_responses(image, data):
 @pytest.mark.parametrize("answer", ["no", "zero", "0", "wood", "椅子", "  A blue chair.\n  "])
 def test_answer_preserves_answer_text_including_negative_answers(image, answer):
     backend, _ = backend_for({"status": "answered", "answer": answer})
-    assert Answer(backend, "What is visible?")(image) == AnswerResult("answered", answer)
+    assert Answer(backend, "What is visible?")(image).result == AnswerPrediction("answered", answer)
 
 
 def test_answer_unanswerable_is_a_valid_result(image):
     backend, calls = backend_for({"status": "unanswerable", "answer": None}, retries=1)
-    assert Answer(backend, "What does the unreadable label say?")(image) == AnswerResult("unanswerable", None)
+    assert Answer(backend, "What does the unreadable label say?")(image).result == AnswerPrediction("unanswerable", None)
     assert len(calls) == 1
 
 
@@ -837,7 +840,7 @@ def test_answer_call_questions_do_not_change_configuration(image, default):
     instruction = task._instruction
     questions = ["What color is the chair?", "What is resting on the chair?"]
     for question in questions:
-        assert task((image, question)) == AnswerResult("answered", "wood")
+        assert task((image, question)).result == AnswerPrediction("answered", "wood")
     if default is not None:
         task(image=image)
         questions.append(default)
@@ -891,10 +894,10 @@ def test_text_tasks_share_a_backend_without_sharing_questions_or_history(image, 
         {"status": "unanswerable", "answer": None},
         output_mode=mode,
     )
-    assert Describe(backend)(image) == DescriptionResult("A chair.")
+    assert Describe(backend)(image).result == DescriptionPrediction("A chair.")
     task = Answer(backend)
-    assert task((image, "What is the chair made of?")) == AnswerResult("answered", "wood")
-    assert task((image, "Who manufactured it?")) == AnswerResult("unanswerable", None)
+    assert task((image, "What is the chair made of?")).result == AnswerPrediction("answered", "wood")
+    assert task((image, "Who manufactured it?")).result == AnswerPrediction("unanswerable", None)
     assert [len(messages) for messages, _ in calls] == [1, 1, 1]
 
 
@@ -907,8 +910,8 @@ def test_inconsistent_answers_can_be_corrected_and_overrides_stay_isolated(image
         retries=1, output_mode=mode,
     )
     task = Answer(backend, "What color is the chair?", context="Assess the chair.")
-    assert task((image, "What is the chair made of?")) == AnswerResult("answered", "wood")
-    assert task(image) == AnswerResult("answered", "blue")
+    assert task((image, "What is the chair made of?")).result == AnswerPrediction("answered", "wood")
+    assert task(image).result == AnswerPrediction("answered", "blue")
     assert task.question == "What color is the chair?"
     assert task.context == "Assess the chair."
     assert [len(messages) for messages, _ in calls] == [1, 3, 1]
@@ -924,7 +927,7 @@ def test_failed_answer_override_preserves_default_and_remains_an_error(image):
         task((image, "Who manufactured the chair?"))
     assert task.question == "What is the chair made of?"
     assert task.context == "Assess the chair."
-    assert task(image) == AnswerResult("answered", "wood")
+    assert task(image).result == AnswerPrediction("answered", "wood")
 
 
 @pytest.mark.parametrize("default", [None, "What material is the chair?"])
@@ -934,14 +937,14 @@ def test_answer_pipeline_publishes_and_checks_configured_inputs(image, default):
     contract = pipeline.validate(strict=True)
     expected = tuple[ImageInput, str] if default is None else ImageInput | tuple[ImageInput, str]
     assert contract.input_type == expected
-    assert contract.output_type is AnswerResult
-    assert pipeline((image, "What material is the chair?")) == AnswerResult("answered", "wood")
+    assert contract.output_type == TaskOutput[AnswerPrediction]
+    assert pipeline((image, "What material is the chair?")).result == AnswerPrediction("answered", "wood")
     if default is None:
         with pytest.raises(PipelineValidationError):
             pipeline.validate(pipeline_input_type=ImagePayload, strict=True)
     else:
         pipeline.validate(pipeline_input_type=ImagePayload, strict=True)
-        assert pipeline(image) == AnswerResult("answered", "wood")
+        assert pipeline(image).result == AnswerPrediction("answered", "wood")
     with pytest.raises(PipelineValidationError):
         pipeline.validate(pipeline_input_type=tuple[ImagePayload, int], strict=True)
     assert len(calls) == (1 if default is None else 2)
@@ -955,8 +958,8 @@ def test_dynamic_attributes_use_current_schema_with_fresh_backend_history(image,
         output_mode=mode,
     )
     task = Attributes(backend)
-    assert task((image, {"material": ["wood", "metal"]})).attributes == {"material": "wood"}
-    assert task((image, {"size": ["small", "large"]})).attributes == {"size": "large"}
+    assert task((image, {"material": ["wood", "metal"]})).result.attributes == {"material": "wood"}
+    assert task((image, {"size": ["small", "large"]})).result.attributes == {"size": "large"}
     assert [len(messages) for messages, _ in calls] == [1, 1]
     assert task.attributes is task._spec is task._instruction is None
 
@@ -964,13 +967,13 @@ def test_dynamic_attributes_use_current_schema_with_fresh_backend_history(image,
 @pytest.mark.parametrize("mode", ["prompted", "native", "tool"])
 def test_output_modes_validate_task_constraints(image, mode):
     backend, calls = backend_for({"labels": ["clean"]}, output_mode=mode)
-    assert Classify(backend, ["clean", "dirty"])(image).labels == ("clean",)
+    assert Classify(backend, ["clean", "dirty"])(image).result.labels == ("clean",)
     assert len(calls) == 1
 
 
 def test_validation_feedback_can_correct_response(image):
     backend, calls = backend_for({"labels": ["unknown"]}, {"labels": ["clean"]}, retries=1)
-    assert Classify(backend, ["clean", "dirty"])(image).labels == ("clean",)
+    assert Classify(backend, ["clean", "dirty"])(image).result.labels == ("clean",)
     assert len(calls) == 2
     assert len(calls[1][0]) > len(calls[0][0])
 
@@ -982,7 +985,7 @@ def test_ground_correction_preserves_multiple_matches(image):
         {"boxes": [left, {**right, "x2": 2}]}, {"boxes": [left, right]}, retries=1,
     )
     result = Ground(backend, "the red window", single_target=False)(image)
-    np.testing.assert_array_equal(result.boxes, [[20, 20, 80, 80], [120, 20, 180, 80]])
+    np.testing.assert_array_equal(result.result.boxes, [[20, 20, 80, 80], [120, 20, 180, 80]])
     assert len(calls) == result.usage.requests == 2
 
 
@@ -1092,9 +1095,9 @@ def test_shared_backend_does_not_share_task_schema_or_history(image):
     )
     classify = Classify(backend, ["clean", "dirty"])
     detect = Detect(backend, ["window"])
-    assert classify(image).labels == ("clean",)
-    assert detect(image).instances == ()
-    assert classify(image).labels == ("dirty",)
+    assert classify(image).result.labels == ("clean",)
+    assert detect(image).result.instances == ()
+    assert classify(image).result.labels == ("dirty",)
     assert [len(messages) for messages, _ in calls] == [1, 1, 1]
 
 
@@ -1180,19 +1183,23 @@ def test_task_results_preserve_optional_backend_usage(image, task, payload, usag
         assert "usage" not in request.prediction_spec.schema["properties"]
         return ModelResponse((payload,), usage=usage)
 
-    assert Pipeline([task(backend)])(image).usage is usage
+    output = Pipeline([task(backend)])(image)
+    prediction, reported_usage = output
+    assert prediction is output.result
+    assert reported_usage is output.usage is usage
+    assert not hasattr(prediction, "usage")
 
 
 @pytest.mark.parametrize(("task", "payload", "result_type"), [
-    (lambda b: Classify(b, ["clean"]), {"labels": ["clean"]}, ClassificationResult),
-    (lambda b: ClassifyMultiLabel(b, ["clean"]), {"labels": []}, ClassificationResult),
-    (lambda b: Detect(b, ["window"]), {"detections": []}, DetectionResult),
-    (lambda b: Ground(b, "window"), {"boxes": []}, GroundingResult),
+    (lambda b: Classify(b, ["clean"]), {"labels": ["clean"]}, ClassificationPrediction),
+    (lambda b: ClassifyMultiLabel(b, ["clean"]), {"labels": []}, ClassificationPrediction),
+    (lambda b: Detect(b, ["window"]), {"detections": []}, DetectionPrediction),
+    (lambda b: Ground(b, "window"), {"boxes": []}, GroundingPrediction),
     (lambda b: Attributes(b, {"color": ["red"]}),
-     {"attributes": {"color": "red"}}, AttributePredictionResult),
-    (lambda b: Describe(b), {"description": "A red chair."}, DescriptionResult),
+     {"attributes": {"color": "red"}}, AttributesPrediction),
+    (lambda b: Describe(b), {"description": "A red chair."}, DescriptionPrediction),
     (lambda b: Answer(b, "What color is the chair?"),
-     {"status": "answered", "answer": "red"}, AnswerResult),
+     {"status": "answered", "answer": "red"}, AnswerPrediction),
 ])
 def test_operator_runs_and_validates_in_pipeline(image, task, payload, result_type):
     backend, _ = backend_for(payload)
@@ -1200,17 +1207,18 @@ def test_operator_runs_and_validates_in_pipeline(image, task, payload, result_ty
     pipeline = Pipeline([operator])
     contract = pipeline.validate(strict=True)
     expected_input = ImageInput
-    if result_type in (GroundingResult, AnswerResult):
+    if result_type in (GroundingPrediction, AnswerPrediction):
         expected_input = ImageInput | tuple[ImageInput, str]
-    elif result_type is AttributePredictionResult:
+    elif result_type is AttributesPrediction:
         expected_input = ImageInput | tuple[ImageInput, AttributeChoices]
     elif isinstance(operator, (Classify, Detect)):
         expected_input = ImageInput | tuple[ImageInput, LabelChoices]
     assert contract.input_type == expected_input
-    assert contract.output_type is result_type
+    assert contract.output_type == TaskOutput[result_type]
     result = pipeline(image)
-    assert isinstance(result, result_type)
-    assert is_dataclass(result)
+    assert isinstance(result, TaskOutput)
+    assert isinstance(result.result, result_type)
+    assert is_dataclass(result.result)
 
 
 @pytest.mark.parametrize("labels", [[], ["clean", "clean"], [" "], "clean", {"clean": 3}])

@@ -14,7 +14,7 @@ from ml_pipes.core import Pipeline
 from ml_pipes.vision import Decode, ImagePayload, LoadFile
 from ml_pipes.vlm import (
     Answer, Attributes, Classify, ClassifyMultiLabel, Describe, Detect, Ground, ModelBackend,
-    PydanticAIBackend,
+    PydanticAIBackend, TaskOutput,
 )
 
 TASKS = {
@@ -31,6 +31,11 @@ DEFAULT_CONFIG = Path(__file__).with_name("image_tasks.json")
 
 def json_default(value):
     return value.tolist() if isinstance(value, np.ndarray) else str(value)
+
+
+def prediction_record(output: TaskOutput) -> dict:
+    parts = asdict(output)
+    return {**parts["result"], "usage": parts["usage"]}
 
 
 def create_backend(args: argparse.Namespace) -> PydanticAIBackend:
@@ -104,8 +109,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Running {name}...", file=sys.stderr, flush=True)
         started = perf_counter()
         try:
-            prediction = asdict(pipeline(image))
-            result = {"prediction": prediction}
+            result = {"prediction": prediction_record(pipeline(image))}
         except Exception as exc:
             # Keep other tasks' results when one model response fails validation.
             failed = True

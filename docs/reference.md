@@ -12,16 +12,16 @@ Import from `ml_pipes.vlm`. `model` must be a callable `ModelBackend`, normally
 
 | Constructor | Call input | Return type |
 |---|---|---|
-| `Classify(model, labels=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, LabelChoices]` | `ClassificationResult` with exactly one allowed label |
-| `ClassifyMultiLabel(model, labels, *, context=None)` | `ImageInput` | `ClassificationResult` with zero or more distinct allowed labels |
-| `Detect(model, labels=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, LabelChoices]` | `DetectionResult`; empty detections are valid |
-| `Ground(model, target=None, *, context=None, geometry="box", single_target=False)` | `ImageInput` or `tuple[ImageInput, str]` | `GroundingResult` |
-| `Attributes(model, attributes=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, AttributeChoices]` | `AttributePredictionResult` with exactly one allowed value per attribute |
-| `Describe(model, *, context=None)` | `ImageInput` | `DescriptionResult` with one factual natural-language description |
-| `Answer(model, question=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, str]` | `AnswerResult` with an answer or an unanswerable outcome |
+| `Classify(model, labels=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, LabelChoices]` | `TaskOutput[ClassificationPrediction]` with exactly one allowed label |
+| `ClassifyMultiLabel(model, labels, *, context=None)` | `ImageInput` | `TaskOutput[ClassificationPrediction]` with zero or more distinct allowed labels |
+| `Detect(model, labels=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, LabelChoices]` | `TaskOutput[DetectionPrediction]`, which can contain empty detections |
+| `Ground(model, target=None, *, context=None, geometry="box", single_target=False)` | `ImageInput` or `tuple[ImageInput, str]` | `TaskOutput[GroundingPrediction]` |
+| `Attributes(model, attributes=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, AttributeChoices]` | `TaskOutput[AttributesPrediction]` with exactly one allowed value per attribute |
+| `Describe(model, *, context=None)` | `ImageInput` | `TaskOutput[DescriptionPrediction]` with one factual natural-language description |
+| `Answer(model, question=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, str]` | `TaskOutput[AnswerPrediction]` with an answer or an unanswerable outcome |
 
 Each task also accepts a nonempty `list[ImageInput]`, returning
-`BatchResult[T]` for the corresponding result type `T`. Wherever the table
+`TaskOutput[list[T]]` for its per-image prediction type `T`. Wherever the table
 allows a tuple, `tuple[list[ImageInput], Settings]` applies the settings to the
 whole list. [Multiple images](tasks.md#multiple-images-in-one-request)
 
@@ -85,19 +85,23 @@ See the [task guide](tasks.md) for configuration examples.
 
 ## Result types
 
-Import from `ml_pipes.vlm`. All result types are frozen dataclasses.
+Import from `ml_pipes.vlm`. The output wrapper, predictions, and instance types
+are frozen dataclasses. `TaskOutput[T]` has `result: T` and `usage: Usage | None`.
+Unpack it as `result, usage`. When `result` is a list, it starts in input order
+and can be edited. Usage describes the original call.
+
+### Per-image predictions
 
 | Type | Fields |
 |---|---|
-| `BatchResult[T]` | `results: tuple[T, ...]` in input order; `usage: Usage \| None` for the full request |
 | `BoxInstance` | `box`: `float64` array of shape `(4,)`, pixel `xyxy`; `label`: `str` or `None` |
 | `PointInstance` | `point`: `float64` array of shape `(2,)`, pixel `xy` |
-| `ClassificationResult` | `labels: tuple[str, ...]`; `scores: Mapping[str, float]` or `None` (default) |
-| `DetectionResult` | `boxes`: `float64` array of shape `(N, 4)`; `labels: tuple[str, ...]` aligned with rows; `image_size: tuple[int, int]`; `instances: tuple[BoxInstance, ...]` |
-| `GroundingResult` | `boxes`: `float64` array of shape `(N, 4)`; `points`: `float64` array of shape `(N, 2)`; `image_size: tuple[int, int]`; `geometry`: `"box"` (default) or `"point"`; `instances`: tuple of `BoxInstance` or `PointInstance` according to `geometry` |
-| `AttributePredictionResult` | `attributes: Mapping[str, str]` |
-| `DescriptionResult` | `description: str`; nonempty, non-whitespace text |
-| `AnswerResult` | `status`: `"answered"` or `"unanswerable"`; `answer: str` or `None` in case of `unanswerable` |
+| `ClassificationPrediction` | `labels: tuple[str, ...]`; `scores: Mapping[str, float]` or `None` (default) |
+| `DetectionPrediction` | `boxes`: `float64` array of shape `(N, 4)`; `labels: tuple[str, ...]` aligned with rows; `image_size: tuple[int, int]`; `instances: tuple[BoxInstance, ...]` |
+| `GroundingPrediction` | `boxes`: `float64` array of shape `(N, 4)`; `points`: `float64` array of shape `(N, 2)`; `image_size: tuple[int, int]`; `geometry`: `"box"` (default) or `"point"`; `instances`: tuple of `BoxInstance` or `PointInstance` according to `geometry` |
+| `AttributesPrediction` | `attributes: Mapping[str, str]` |
+| `DescriptionPrediction` | `description: str`; nonempty, non-whitespace text |
+| `AnswerPrediction` | `status`: `"answered"` or `"unanswerable"`; `answer: str` or `None` in case of `unanswerable` |
 
 The `boxes` and `points` arrays share coordinate values with their corresponding
 rows in `instances`. Each access to a coordinate field returns a writable NumPy
@@ -254,7 +258,7 @@ BaseValidator(task, dataset, *, max_samples=None, verbose=True, cache_dir=None)
 | Extension hook | Contract |
 |---|---|
 | `validate_sample(sample)` | Check required columns and target values; returns `None` |
-| `predict_sample(sample)` | Return a task result from the dataset row |
+| `predict_sample(sample)` | Return the per-image prediction from the task output's `.result` |
 | `update_metrics(prediction, sample)` | Score the prediction; `None` represents a failed model call |
 
 ### Metrics

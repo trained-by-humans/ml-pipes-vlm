@@ -12,7 +12,7 @@ import numpy as np
 
 from .._images import is_pil_image
 from ..errors import InvalidModelResponseError, ModelExecutionError
-from ..types import AttributePredictionResult, ClassificationResult, DetectionResult, GroundingResult
+from ..types import AttributesPrediction, ClassificationPrediction, DetectionPrediction, GroundingPrediction
 from ._vqa import validate_targets
 from ._caption_tokenizer import DEFAULT_TOKENIZER_VERSION
 from .sample import ValidationDataset
@@ -150,7 +150,7 @@ class BaseValidator:
         raise NotImplementedError
 
     def predict_sample(self, sample):
-        return self.task(sample["image"])
+        return self.task(sample["image"]).result
 
     def update_metrics(self, prediction, sample):
         raise NotImplementedError
@@ -211,7 +211,7 @@ class AnswerValidator(BaseValidator):
         validate_targets(sample["answers"], sample["answer_type"], sample["question_type"])
 
     def predict_sample(self, sample):
-        return self.task((sample["image"], sample["question"]))
+        return self.task((sample["image"], sample["question"])).result
 
     def update_metrics(self, prediction, sample):
         self.metrics.update(
@@ -259,11 +259,11 @@ class AttributesValidator(BaseValidator):
             raise ValueError("Attribute samples require at least one known target in the selected groups")
 
     def predict_sample(self, sample):
-        return self.task((sample["image"], self.attributes))
+        return self.task((sample["image"], self.attributes)).result
 
     def update_metrics(self, prediction, sample):
-        if prediction is not None and not isinstance(prediction, AttributePredictionResult):
-            raise TypeError("AttributesValidator requires AttributePredictionResult outputs")
+        if prediction is not None and not isinstance(prediction, AttributesPrediction):
+            raise TypeError("AttributesValidator requires AttributesPrediction outputs")
         targets = {
             group: self.vocabularies[group][value]
             for group, value in sample["attributes"].items()
@@ -294,11 +294,11 @@ class ClassificationValidator(BaseValidator):
         _check_label(sample["label"], self.names)
 
     def predict_sample(self, sample):
-        return self.task((sample["image"], self.names))
+        return self.task((sample["image"], self.names)).result
 
     def update_metrics(self, prediction, sample):
-        if prediction is not None and (not isinstance(prediction, ClassificationResult) or len(prediction.labels) != 1):
-            raise TypeError("ClassificationValidator requires one-label ClassificationResult outputs")
+        if prediction is not None and (not isinstance(prediction, ClassificationPrediction) or len(prediction.labels) != 1):
+            raise TypeError("ClassificationValidator requires one-label ClassificationPrediction outputs")
         self.metrics.update(self.names[sample["label"]], None if prediction is None else prediction.labels[0])
 
 
@@ -334,11 +334,11 @@ class DetectionValidator(BaseValidator):
             _check_label(category, self.names)
 
     def predict_sample(self, sample):
-        return self.task((sample["image"], self.names))
+        return self.task((sample["image"], self.names)).result
 
     def update_metrics(self, prediction, sample):
-        if prediction is not None and not isinstance(prediction, DetectionResult):
-            raise TypeError("DetectionValidator requires DetectionResult outputs")
+        if prediction is not None and not isinstance(prediction, DetectionPrediction):
+            raise TypeError("DetectionValidator requires DetectionPrediction outputs")
         target_labels = [self.names[category] for category in sample["objects"]["category"]]
         labels = () if prediction is None else prediction.labels
         boxes = () if prediction is None else prediction.boxes
@@ -365,16 +365,16 @@ class GroundingValidator(BaseValidator):
         return {**super().failure_context(sample), "target": sample["text"]}
 
     def predict_sample(self, sample):
-        prediction = self.task((sample["image"], sample["text"]))
+        prediction = self.task((sample["image"], sample["text"])).result
         image = sample["image"]
         size = image.size if is_pil_image(image) else (image.shape[1], image.shape[0])
-        if isinstance(prediction, GroundingResult) and prediction.image_size != size:
+        if isinstance(prediction, GroundingPrediction) and prediction.image_size != size:
             raise ValueError("Grounding prediction dimensions differ from the input image")
         return prediction
 
     def update_metrics(self, prediction, sample):
-        if prediction is not None and not isinstance(prediction, GroundingResult):
-            raise TypeError("GroundingValidator requires GroundingResult outputs")
+        if prediction is not None and not isinstance(prediction, GroundingPrediction):
+            raise TypeError("GroundingValidator requires GroundingPrediction outputs")
         self.metrics.update(
             self.names[sample["label"]], sample["bbox"],
             prediction, self.sample_path(sample),

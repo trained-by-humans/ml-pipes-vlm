@@ -226,7 +226,9 @@ requests or explicitly process them as separate calls and aggregate their usage.
 grouped response schema for multiple images. It assigns image IDs when building
 the prompt and uses them to restore input order.
 
-The task validates each prediction before converting it into its public result.
+The task validates each prediction before converting it to a per-image value.
+It returns a `TaskOutput` with one prediction or an ordered list in `.result`
+and usage for the call in `.usage`.
 Backends can also use `prediction_spec.validate(data)` on each prediction to
 provide correction feedback.
 
