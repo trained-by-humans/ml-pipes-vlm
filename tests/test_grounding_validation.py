@@ -56,7 +56,7 @@ class Backend:
         self.calls.append(request)
         if isinstance(response, Exception):
             raise response
-        return ModelResponse(response)
+        return ModelResponse((response,))
 
 
 FOUND = {"boxes": [{"x1": .25, "y1": .25, "x2": .75, "y2": .75}]}
@@ -94,7 +94,7 @@ def test_point_grounding_outputs_pixels_and_preserves_target_state(default, sing
     assert selection in backend.calls[0].instruction
     assert 'Target: "the dog"' in backend.calls[0].instruction
     assert "Choose the visible body." in backend.calls[0].instruction
-    schema = backend.calls[0].response_spec.schema
+    schema = backend.calls[0].prediction_spec.schema
     assert set(schema["properties"]) == fields
     if default is not None:
         np.testing.assert_array_equal(task(image=image).points, expected)
@@ -493,7 +493,7 @@ class BlockOptional(importlib.abc.MetaPathFinder):
             raise ImportError('blocked optional dependency: ' + fullname)
 sys.meta_path.insert(0, BlockOptional())
 from ml_pipes.vlm import Ground, ModelResponse
-task = Ground(lambda request: ModelResponse({'boxes': []}))
+task = Ground(lambda request: ModelResponse(({'boxes': []},)))
 import cv2
 from types import SimpleNamespace
 import json

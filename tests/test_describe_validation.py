@@ -61,7 +61,7 @@ class Backend:
         self.calls.append(request)
         if isinstance(response, Exception):
             raise response
-        return ModelResponse(response)
+        return ModelResponse((response,))
 
 
 @pytest.fixture

@@ -305,7 +305,7 @@ def test_benchmark_caption_context_changes_only_instructions(tmp_path, monkeypat
     def backend(calls):
         def predict(request):
             calls.append(request)
-            return vlm.ModelResponse({"description": "a cat sits on a mat"})
+            return vlm.ModelResponse(({"description": "a cat sits on a mat"},))
         return predict
 
     original_calls, benchmark_calls = [], []
@@ -325,7 +325,7 @@ def test_benchmark_caption_context_changes_only_instructions(tmp_path, monkeypat
         if context is not None:
             expected = expected.replace("\nProvide a prediction", f"\nContext: {context}\nProvide a prediction")
         assert after.instruction == expected
-        assert after.response_spec.schema == before.response_spec.schema
+        assert after.prediction_spec.schema == before.prediction_spec.schema
         assert "Unrelated classification context" not in after.instruction
         assert "a cat sits on a mat" not in after.instruction
         assert "two dogs play outside" not in after.instruction

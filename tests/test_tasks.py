@@ -14,19 +14,19 @@ import pytest
 
 
 from pydantic_ai import models
-from pydantic_ai.messages import ModelResponse as AIResponse, TextPart, ToolCallPart
+from pydantic_ai.messages import BinaryContent, ModelResponse as AIResponse, TextPart, ToolCallPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.usage import RequestUsage
 
-from ml_pipes.core import Pipeline
+from ml_pipes.core import Operator, Pipeline
 from ml_pipes.vision import ImagePayload
 from ml_pipes.validation import PipelineValidationError
 from ml_pipes.vlm import (
-    Answer, AnswerResult, AttributePredictionResult, Attributes, BoxInstance,
+    Answer, AnswerResult, AttributePredictionResult, Attributes, BatchResult, BoxInstance,
     ClassificationResult, Classify, ClassifyMultiLabel, Describe, DescriptionResult,
     Detect, DetectionResult, Ground, GroundingResult,
-    InvalidModelResponseError, ModelExecutionError, ModelResponse, PointInstance,
+    InvalidModelResponseError, ModelExecutionError, ModelRequest, ModelResponse, PointInstance,
     PydanticAIBackend, ResponseConstraintError, ResponseSchemaError, ResponseSyntaxError, Usage,
 )
 from ml_pipes.vlm._images import ImageInput
@@ -65,6 +65,184 @@ def backend_for(*responses, retries=0, output_mode="prompted"):
         profile=ModelProfile(supports_tools=True, supports_json_schema_output=True),
     )
     return PydanticAIBackend(model, retries=retries, output_mode=output_mode), calls
+
+
+@pytest.mark.parametrize(("task", "payload", "result_type"), [
+    (lambda b: Classify(b, ["cat"]), {"labels": ["cat"]}, ClassificationResult),
+    (lambda b: ClassifyMultiLabel(b, ["cat"]), {"labels": []}, ClassificationResult),
+    (lambda b: Detect(b, ["cat"]), {"detections": [{"label": "cat", "box": {
+        "x1": .1, "y1": .2, "x2": .6, "y2": .8,
+    }}]}, DetectionResult),
+    (lambda b: Ground(b, "cat", geometry="point"), {"points": [{"x": .25, "y": .5}]}, GroundingResult),
+    (lambda b: Ground(b, "cat", geometry="point", single_target=True), {"status": "not_found", "point": None}, GroundingResult),
+    (lambda b: Attributes(b, {"color": ["red"]}), {"attributes": {"color": "red"}}, AttributePredictionResult),
+    (Describe, {"description": "A cat."}, DescriptionResult),
+    (lambda b: Answer(b, "What is it?"), {"status": "answered", "answer": "cat"}, AnswerResult),
+])
+def test_multi_image_tasks_match_single_results_and_contracts(image, task, payload, result_type):
+    other = ImagePayload(np.zeros((24, 32, 3), dtype=np.uint8))
+    backend, calls = backend_for(
+        payload, payload, {"results": [{"image_id": "im02", **payload}, {"image_id": "im01", **payload}]},
+        payload,
+    )
+    operator = task(backend)
+    pipeline = Pipeline([operator])
+    assert pipeline.validate(strict=True).output_type is result_type
+    assert pipeline.validate(pipeline_input_type=list[ImagePayload], strict=True).output_type == BatchResult[result_type]
+    expected = (pipeline(image), pipeline(other))
+    grouped = pipeline([image, other])
+    assert isinstance(grouped, BatchResult)
+    assert grouped.results == expected
+    assert grouped.usage.requests == 1
+    assert all(item.usage is None for item in grouped.results)
+    singleton = pipeline([image])
+    assert singleton.results == expected[:1]
+    assert singleton.usage.requests == 1 and singleton.results[0].usage is None
+    assert [part.content for part in calls[3][0][0].parts] == [part.content for part in calls[0][0][0].parts]
+    parts = [part.content for message in calls[2][0] for part in message.parts if isinstance(part, UserPromptPart)]
+    assert len(parts) == 1
+    _, first_id, first_image, second_id, second_image = parts[0]
+    assert (first_id, second_id) == ("Image im01:", "Image im02:")
+    assert isinstance(first_image, BinaryContent) and isinstance(second_image, BinaryContent)
+    assert first_image.data != second_image.data
+
+
+@pytest.mark.parametrize(("task", "settings", "instruction", "payload"), [
+    (Ground, "left cup", 'Target: "left cup"', {"boxes": []}),
+    (Answer, "Is it red?", 'Question: "Is it red?"', {"status": "unanswerable", "answer": None}),
+    (Classify, ["clean"], 'Allowed labels and descriptions: {"clean": ""}', {"labels": ["clean"]}),
+    (Detect, ["cup"], 'Allowed labels and descriptions: {"cup": ""}', {"detections": []}),
+    (Attributes, {"color": ["red"]}, 'Attribute choices and descriptions: {"color": {"red": ""}}', {"attributes": {"color": "red"}}),
+])
+def test_multi_image_override_is_shared(image, task, settings, instruction, payload):
+    backend, calls = backend_for({"results": [{"image_id": "im01", **payload}, {"image_id": "im02", **payload}]})
+    operator = task(backend, context="Focus on the table.")
+    assert len(operator(([image, image], settings)).results) == 2
+    prompt = next(part.content for message in calls[0][0] for part in message.parts if isinstance(part, UserPromptPart))
+    assert prompt[0].count(instruction) == 1
+    assert prompt[0].count("Focus on the table.") == 1
+    with pytest.raises(ValueError):
+        operator([(image, settings), (image, settings)])
+    assert len(calls) == 1
+
+
+def test_batch_pipeline_composes_with_typed_producer_and_consumer(image):
+    @Operator
+    class Duplicate:
+        def __call__(self, value: ImagePayload) -> list[ImagePayload]:
+            return [value, value]
+
+    @Operator
+    class CollectLabels:
+        def __call__(self, value: BatchResult[ClassificationResult]) -> list[str]:
+            return [item.labels[0] for item in value.results]
+
+    backend, _ = backend_for({"results": [
+        {"image_id": "im02", "labels": ["dirty"]}, {"image_id": "im01", "labels": ["clean"]},
+    ]})
+    task = Classify(backend, ["clean", "dirty"])
+    pipeline = Pipeline([Duplicate(), task, CollectLabels()])
+    assert pipeline.validate(strict=True).output_type == list[str]
+    assert pipeline(image) == ["clean", "dirty"]
+    assert Pipeline([task]).validate(pipeline_input_type=tuple[list[ImagePayload], list[str]], strict=True).output_type == BatchResult[ClassificationResult]
+    with pytest.raises(PipelineValidationError):
+        Pipeline([task, CollectLabels()]).validate(pipeline_input_type=ImagePayload, strict=True)
+    with pytest.raises(PipelineValidationError):
+        Pipeline([task]).validate(pipeline_input_type=list[int], strict=True)
+
+
+@pytest.mark.parametrize(("records", "error"), [
+    ([{"image_id": "im01", "labels": ["clean"]}], ResponseSchemaError),
+    ([{"image_id": "im01", "labels": ["clean"]}] * 2, ResponseConstraintError),
+    ([{"image_id": "bad", "labels": ["clean"]}], ResponseConstraintError),
+    ([{"labels": ["clean"]}], ResponseSchemaError),
+    ([{"image_id": "im01", "labels": ["bad"]}], ResponseConstraintError),
+])
+def test_multi_image_rejects_invalid_records(image, records, error):
+    backend, _ = backend_for({"results": records})
+    with pytest.raises(error) as caught:
+        Classify(backend, ["clean"])([image, image])
+    assert caught.value.usage.requests == 1
+
+
+@pytest.mark.parametrize("output_mode", ["prompted", "native", "tool"])
+def test_multi_image_uses_configured_output_mode(image, output_mode):
+    backend, calls = backend_for({"results": [
+        {"image_id": "im01", "labels": ["clean"]}, {"image_id": "im02", "labels": ["clean"]},
+    ]}, output_mode=output_mode)
+    assert Classify(backend, ["clean"])([image, image]).results[0].labels == ("clean",)
+    assert len(calls) == 1
+
+
+def test_multi_image_correction_and_terminal_usage(image):
+    # One pilot reply contained a complete JSON object followed by a fenced copy.
+    raw = '{"results":[{"image_id":"im01","labels":["clean"]},{"image_id":"im02","labels":["clean"]}]}'
+    invalid = AIResponse(parts=[TextPart(f"{raw}\n\n```json\n{raw}\n```")],
+                         usage=RequestUsage(input_tokens=10, output_tokens=8), provider_details={"cost": 0.001})
+    valid = AIResponse(parts=[TextPart(raw)], usage=RequestUsage(input_tokens=12, output_tokens=4),
+                       provider_details={"cost": 0.002})
+    backend, calls = backend_for(invalid, valid, retries=1)
+    batch = Classify(backend, ["clean"])([image, image])
+    assert batch.usage == Usage(input_tokens=22, output_tokens=12, requests=2, reported_cost=Decimal("0.003"))
+    assert calls[1][0][0].parts == calls[0][0][0].parts
+    with pytest.raises(ResponseSyntaxError) as caught:
+        Classify(backend_for(invalid)[0], ["clean"])([image, image])
+    assert caught.value.usage == Usage(input_tokens=10, output_tokens=8, requests=1, reported_cost=Decimal("0.001"))
+
+
+def test_custom_backends_can_accept_or_reject_multiple_images(image):
+    other = ImagePayload(np.zeros((20, 32, 3), dtype=np.uint8))
+
+    class SingleImageBackend:
+        def __call__(self, request):
+            if len(request.images) != 1:
+                raise ValueError("This backend supports one image per request")
+            return ModelResponse(({"labels": ["clean"]},))
+
+    class MultiImageBackend:
+        def __call__(self, request):
+            assert request.images[0] is image and request.images[1] is other
+            assert request.prediction_spec.schema["required"] == ["labels"]
+            assert "image_id" not in request.instruction
+            return ModelResponse(({"labels": ["clean"]}, {"labels": ["dirty"]}))
+
+    task = Classify(SingleImageBackend(), ["clean"])
+    assert task(image).labels == ("clean",)
+    assert task([image]).results == (ClassificationResult(("clean",)),)
+    with pytest.raises(ValueError, match="supports one image"):
+        task([image, other])
+    with pytest.raises(ValueError, match="at least one image"):
+        task([])
+    batch = Classify(MultiImageBackend(), ["clean", "dirty"])([image, other])
+    assert [item.labels for item in batch.results] == [("clean",), ("dirty",)]
+
+
+@pytest.mark.parametrize(("predictions", "error"), [
+    ((), ResponseSchemaError),
+    (({"labels": ["unknown"]},), ResponseConstraintError),
+    ((None,), ResponseSchemaError),
+])
+def test_task_checks_ordered_backend_predictions(image, predictions, error):
+    class Backend:
+        def __call__(self, request):
+            return ModelResponse(predictions, usage=Usage(input_tokens=20, requests=1))
+
+    with pytest.raises(error) as caught:
+        Classify(Backend(), ["clean"])([image])
+    assert caught.value.usage == Usage(input_tokens=20, requests=1)
+
+
+def test_pydantic_backend_returns_one_response_in_input_order(image):
+    backend, _ = backend_for({"labels": ["clean"]}, {"results": [
+        {"image_id": "im02", "labels": ["dirty"]}, {"image_id": "im01", "labels": ["clean"]},
+    ]})
+    spec = Classify(backend, ["clean", "dirty"])._spec
+    single = backend(ModelRequest((image,), "Classify the image.", spec))
+    grouped = backend(ModelRequest((image, image), "Classify each image.", spec))
+    assert isinstance(single, ModelResponse) and isinstance(grouped, ModelResponse)
+    assert single.predictions == ({"labels": ["clean"]},)
+    assert grouped.predictions == ({"labels": ["clean"]}, {"labels": ["dirty"]})
+    assert single.usage.requests == grouped.usage.requests == 1
 
 
 @pytest.mark.parametrize("input_kind", ["str", "path", "array", "pil"])
@@ -163,7 +341,7 @@ def test_public_exports():
         "Classify", "ClassifyMultiLabel", "Detect", "Ground", "Attributes", "Describe", "Answer",
         "PydanticAIBackend", "TransformersModel", "BoxInstance", "PointInstance", "ClassificationResult",
         "DetectionResult", "GroundingResult", "AttributePredictionResult", "DescriptionResult", "AnswerResult",
-        "ModelBackend", "ModelRequest", "ModelResponse", "ResponseSpec", "Usage",
+        "ModelBackend", "ModelRequest", "ModelResponse", "PredictionSpec", "BatchResult", "Usage",
         "InvalidModelResponseError", "ResponseSyntaxError", "ResponseSchemaError",
         "ResponseConstraintError", "ModelExecutionError",
     }
@@ -202,8 +380,8 @@ def test_label_overrides_preserve_defaults_and_context(image, task_type, configu
     def backend(request):
         requests.append(request)
         if task_type is Classify:
-            return ModelResponse({"labels": ["new" if len(requests) == 1 else "old"]})
-        return ModelResponse({"detections": []})
+            return ModelResponse(({"labels": ["new" if len(requests) == 1 else "old"]},))
+        return ModelResponse(({"detections": []},))
 
     task = task_type(backend, {"old": "Old description"} if configured else None, context="The subject.")
     spec, instruction = task._spec, task._instruction
@@ -211,12 +389,12 @@ def test_label_overrides_preserve_defaults_and_context(image, task_type, configu
     assert "New description" in requests[0].instruction
     assert "Old description" not in requests[0].instruction
     assert "The subject." in requests[0].instruction
-    assert "old" not in json.dumps(requests[0].response_spec.schema)
+    assert "old" not in json.dumps(requests[0].prediction_spec.schema)
     assert task.labels == ({"old": "Old description"} if configured else None)
     assert task._spec is spec and task._instruction == instruction
     if configured:
         task(image)
-        assert requests[1].response_spec is spec
+        assert requests[1].prediction_spec is spec
         assert "Old description" in requests[1].instruction
     else:
         with pytest.raises(ValueError, match="requires labels"):
@@ -429,10 +607,10 @@ def test_ground_call_targets_do_not_change_configuration(image, default):
     def backend(request):
         requests.append(request)
         if 'Target: "the upper window"' in request.instruction:
-            return ModelResponse({"status": "found", "box": []})
-        return ModelResponse({
+            return ModelResponse(({"status": "found", "box": []},))
+        return ModelResponse(({
             "status": "found", "box": {"x1": 0, "y1": 0, "x2": 0.5, "y2": 1},
-        })
+        },))
 
     task = Ground(backend, default, context="Resolve a whole window.", single_target=True)
     instruction = task._instruction
@@ -452,7 +630,7 @@ def test_ground_call_targets_do_not_change_configuration(image, default):
     assert task._instruction == instruction
     assert len(requests) == len(targets)
     for request, target in zip(requests, targets):
-        assert request.image is image
+        assert request.images[0] is image
         assert "Return found with one box when uniquely resolved" in request.instruction
         assert "Target: " + json.dumps(target) + "\nContext:" in request.instruction
         assert request.instruction.count("Target: ") == 1
@@ -600,11 +778,11 @@ def test_describe_preserves_wording_and_context(image):
 
     def backend(request):
         requests.append(request)
-        return ModelResponse({"description": description})
+        return ModelResponse(({"description": description},))
 
     task = Describe(backend, context="Describe the chair and any visible text.")
     assert task(image) == DescriptionResult(description)
-    assert requests[0].image is image
+    assert requests[0].images[0] is image
     assert "Context: Describe the chair and any visible text." in requests[0].instruction
 
 
@@ -615,7 +793,7 @@ def test_describe_preserves_wording_and_context(image):
 ])
 def test_describe_validates_custom_backend_responses(image, data):
     with pytest.raises(InvalidModelResponseError):
-        Describe(lambda request: ModelResponse(data))(image)
+        Describe(lambda request: ModelResponse((data,)))(image)
 
 
 @pytest.mark.parametrize("answer", ["no", "zero", "0", "wood", "椅子", "  A blue chair.\n  "])
@@ -644,7 +822,7 @@ def test_answer_unanswerable_is_a_valid_result(image):
 ])
 def test_answer_validates_status_and_text_from_custom_backends(image, data):
     with pytest.raises(InvalidModelResponseError):
-        Answer(lambda request: ModelResponse(data), "What material is the chair?")(image)
+        Answer(lambda request: ModelResponse((data,)), "What material is the chair?")(image)
 
 
 @pytest.mark.parametrize("default", [None, "What material is the chair?"])
@@ -653,7 +831,7 @@ def test_answer_call_questions_do_not_change_configuration(image, default):
 
     def backend(request):
         requests.append(request)
-        return ModelResponse({"status": "answered", "answer": "wood"})
+        return ModelResponse(({"status": "answered", "answer": "wood"},))
 
     task = Answer(backend, default, context="Assess the chair.")
     instruction = task._instruction
@@ -672,7 +850,7 @@ def test_answer_call_questions_do_not_change_configuration(image, default):
     assert task._instruction == instruction
     assert len(requests) == len(questions)
     for request, question in zip(requests, questions, strict=True):
-        assert request.image is image
+        assert request.images[0] is image
         assert "Question: " + json.dumps(question) + "\nContext:" in request.instruction
         assert request.instruction.count("Question: ") == 1
         assert "Assess the chair." in request.instruction
@@ -860,7 +1038,7 @@ def test_syntax_errors_preserve_parse_details(image, mode):
 ])
 def test_response_errors_distinguish_structure_from_values(image, mode, make_task, payload, error_type, detail):
     if mode == "custom":
-        backend = lambda request: ModelResponse(payload)
+        backend = lambda request: ModelResponse((payload,))
     else:
         # Tool-call arguments are a dict or raw JSON string in the SDK.
         backend, _ = backend_for(json.dumps(payload) if isinstance(payload, list) else payload, output_mode=mode)
@@ -999,8 +1177,8 @@ def test_backend_preserves_pydantic_ai_price_estimates(image):
 ])
 def test_task_results_preserve_optional_backend_usage(image, task, payload, usage):
     def backend(request):
-        assert "usage" not in request.response_spec.schema["properties"]
-        return ModelResponse(payload, usage=usage)
+        assert "usage" not in request.prediction_spec.schema["properties"]
+        return ModelResponse((payload,), usage=usage)
 
     assert Pipeline([task(backend)])(image).usage is usage
 
@@ -1058,7 +1236,7 @@ def test_bad_images_fail_before_inference(image):
 
 def test_task_boundary_validates_other_backend_responses(image):
     def invalid_backend(request):
-        return ModelResponse({"labels": ["outside-vocabulary"]})
+        return ModelResponse(({"labels": ["outside-vocabulary"]},))
 
     with pytest.raises(InvalidModelResponseError):
         Classify(invalid_backend, ["clean"])(image)

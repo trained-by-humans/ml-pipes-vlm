@@ -1,7 +1,7 @@
 """Private Pydantic wire schemas; public task values are plain dataclasses."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Literal
 
 from pydantic import (
@@ -10,7 +10,8 @@ from pydantic import (
 )
 
 from ._response_errors import validation_error
-from .types import ResponseSpec
+from .errors import ResponseConstraintError, ResponseSchemaError
+from .types import PredictionSpec
 
 
 class _WireModel(BaseModel):
@@ -102,7 +103,7 @@ class _MultiPointGrounding(_WireModel):
     points: list[_Point]
 
 
-def _spec(model: type[BaseModel]) -> ResponseSpec:
+def _spec(model: type[BaseModel]) -> PredictionSpec:
     def validate(data: object) -> Mapping[str, object]:
         try:
             value = model.model_validate(data)
@@ -110,22 +111,65 @@ def _spec(model: type[BaseModel]) -> ResponseSpec:
             raise validation_error(exc) from exc
         return value.model_dump(mode="json", by_alias=True)
 
-    return ResponseSpec(schema=model.model_json_schema(), validate=validate)
+    return PredictionSpec(schema=model.model_json_schema(), validate=validate)
+
+
+def batch_response_schema(
+    item: PredictionSpec, image_ids: tuple[str, ...],
+) -> tuple[Mapping[str, object], Callable[[object], Mapping[str, object]]]:
+    """Build the schema and validator for a grouped model reply."""
+    properties = item.schema["properties"]
+    record = {
+        "type": "object",
+        "properties": {"image_id": {"type": "string", "enum": list(image_ids)}, **properties},
+        "required": ["image_id", *item.schema["required"]],
+        "additionalProperties": False,
+    }
+    schema = {
+        "title": "ImagePredictions",
+        "type": "object",
+        "properties": {"results": {
+            "type": "array", "items": record,
+            "minItems": len(image_ids), "maxItems": len(image_ids),
+        }},
+        "required": ["results"],
+        "additionalProperties": False,
+    }
+    if "$defs" in item.schema:
+        schema["$defs"] = item.schema["$defs"]
+
+    def validate(data: object) -> Mapping[str, object]:
+        if not isinstance(data, Mapping) or data.keys() != {"results"} or not isinstance(data["results"], list):
+            raise ResponseSchemaError("Expected an object containing a results list")
+        results = {}
+        for row in data["results"]:
+            if not isinstance(row, Mapping) or not isinstance(row.get("image_id"), str):
+                raise ResponseSchemaError("Each result requires a string image_id")
+            image_id = row["image_id"]
+            if image_id not in image_ids or image_id in results:
+                raise ResponseConstraintError(f"Unknown or duplicate image ID: {image_id!r}")
+            results[image_id] = item.validate({key: value for key, value in row.items() if key != "image_id"})
+        if results.keys() != set(image_ids):
+            missing = sorted(set(image_ids) - results.keys())
+            raise ResponseSchemaError(f"Missing image IDs: {missing}")
+        return {"results": [results[image_id] for image_id in image_ids]}
+
+    return schema, validate
 
 
 def _label_type(choices: Mapping[str, str]):
     return Literal.__getitem__(tuple(choices))
 
 
-def description_spec() -> ResponseSpec:
+def description_spec() -> PredictionSpec:
     return _spec(_Description)
 
 
-def answer_spec() -> ResponseSpec:
+def answer_spec() -> PredictionSpec:
     return _spec(_Answer)
 
 
-def classification_spec(choices: Mapping[str, str], *, multiple: bool) -> ResponseSpec:
+def classification_spec(choices: Mapping[str, str], *, multiple: bool) -> PredictionSpec:
     label = _label_type(choices)
     model = create_model(
         "MultiLabelPrediction" if multiple else "ClassificationPrediction",
@@ -138,7 +182,7 @@ def classification_spec(choices: Mapping[str, str], *, multiple: bool) -> Respon
     return _spec(model)
 
 
-def detection_spec(choices: Mapping[str, str]) -> ResponseSpec:
+def detection_spec(choices: Mapping[str, str]) -> PredictionSpec:
     item = create_model(
         "DetectedInstance",
         __base__=_WireModel,
@@ -151,7 +195,7 @@ def detection_spec(choices: Mapping[str, str]) -> ResponseSpec:
     return _spec(model)
 
 
-def grounding_spec(geometry: Literal["box", "point"], *, single_target: bool) -> ResponseSpec:
+def grounding_spec(geometry: Literal["box", "point"], *, single_target: bool) -> PredictionSpec:
     if geometry == "point":
         return _spec(_PointGrounding if single_target else _MultiPointGrounding)
     if geometry == "box":
@@ -159,7 +203,7 @@ def grounding_spec(geometry: Literal["box", "point"], *, single_target: bool) ->
     raise ValueError("geometry must be 'box' or 'point'")
 
 
-def attributes_spec(attributes: Mapping[str, Mapping[str, str]]) -> ResponseSpec:
+def attributes_spec(attributes: Mapping[str, Mapping[str, str]]) -> PredictionSpec:
     # Aliases permit arbitrary attribute names, including Pydantic-reserved names.
     fields = {
         f"attribute_{index}": (_label_type(choices), Field(alias=name))

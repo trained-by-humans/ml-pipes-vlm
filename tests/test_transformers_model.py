@@ -121,6 +121,24 @@ def test_all_tasks_receive_schema_and_rgb_image_with_fresh_history(adapter, imag
         assert content[1]["image"].getpixel((0, 0)) == (30, 20, 10)
 
 
+def test_multi_image_transformers_uses_one_chat_and_generation(adapter, image):
+    payload = {"results": [
+        {"image_id": "im01", "status": "found", "point": {"x": .25, "y": .5}},
+        {"image_id": "im02", "status": "found", "point": {"x": .5, "y": .25}},
+    ]}
+    backend, processor = adapter([json.dumps(payload)])
+    task = Ground(backend, geometry="point", single_target=True)
+    small = np.zeros((8, 12, 3), dtype=np.uint8)
+    batch = task(([image, small], "the window"))
+    assert [result.points.tolist() for result in batch.results] == [[[5., 5.]], [[6., 2.]]]
+    assert batch.usage.requests == 1
+    chat, = processor.chats
+    user, = [message["content"] for message in chat if message["role"] == "user"]
+    assert user[0]["text"].count('Target: "the window"') == 1
+    assert [part["type"] for part in user] == ["text", "text", "image", "text", "image"]
+    assert [part["image"].size for part in user if part["type"] == "image"] == [(20, 10), (12, 8)]
+
+
 def test_schema_failure_retries_with_response_and_feedback(adapter, image):
     backend, processor = adapter(['{"labels": ["unknown"]}', '{"labels": ["clean"]}'], retries=1)
     result = Pipeline([Classify(backend, ["clean", "dirty"])])(image)

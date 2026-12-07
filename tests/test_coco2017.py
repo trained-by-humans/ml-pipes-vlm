@@ -150,7 +150,7 @@ def test_task_default_and_benchmark_evaluator_accept_dataset(tmp_path, source, m
     from benchmarks.src.evaluation import evaluate
 
     monkeypatch.setattr(validation, "load_coco128", lambda **kw: pytest.fail("Unexpected COCO128 loading"))
-    backend = lambda request: ModelResponse({"detections": []})
+    backend = lambda request: ModelResponse(({"detections": []},))
     metrics = Detect(backend, labels=["unrelated"]).val(max_samples=3, cache_dir=tmp_path, verbose=False)
     assert metrics.seen == 3 and len(metrics.names) == 80
     assert metrics.dataset_metadata["dataset_name"] == "coco2017" and sum(metrics.fn) == 4
@@ -166,7 +166,7 @@ def test_cli_selects_default_and_explicit_sources(tmp_path, source, monkeypatch,
     dataset = validation.load_coco2017(max_samples=1, cache_dir=tmp_path)
     calls = []
     monkeypatch.setattr(validation, "load_coco128", lambda **kw: calls.append("coco128") or dataset)
-    monkeypatch.setattr(run_validation, "create_backend", lambda args: lambda request: ModelResponse({"detections": []}))
+    monkeypatch.setattr(run_validation, "create_backend", lambda args: lambda request: ModelResponse(({"detections": []},)))
     output = tmp_path / "report.json"
     args = ["--task", "detect", "--model", "test", "--max-samples", "1", "--cache-dir", str(tmp_path), "--output", str(output)]
     if dataset_name:

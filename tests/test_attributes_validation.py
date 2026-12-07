@@ -83,7 +83,7 @@ class Backend:
         self.calls.append(request)
         if isinstance(response, Exception):
             raise response
-        return ModelResponse(response)
+        return ModelResponse((response,))
 
 
 def test_group_schema_synonyms_selection_and_crop(tmp_path):
@@ -205,10 +205,10 @@ def test_masked_scoring_fixed_schema_and_failures(tmp_path):
     assert metrics.summary()[0]["values"][0]["f1"] == 1
     assert metrics.summary()[1]["values"][0]["precision"] == 0
     assert len(backend.calls) == 3
-    assert all(call.response_spec.schema == task._spec.schema for call in backend.calls)
+    assert all(call.prediction_spec.schema == task._spec.schema for call in backend.calls)
     assert len({call.instruction for call in backend.calls}) == 1
     assert all("Custom description" in call.instruction for call in backend.calls)
-    assert all(set(call.response_spec.schema["$defs"]["AttributeValues"]["required"]) == set(schema) for call in backend.calls)
+    assert all(set(call.prediction_spec.schema["$defs"]["AttributeValues"]["required"]) == set(schema) for call in backend.calls)
     assert (task.attributes, task.context, task._spec, task._instruction) == state
     assert metrics.failures[0]["sample_id"] == 88
     assert metrics.dataset_counts["evaluated_objects"] == 3
@@ -252,7 +252,8 @@ def test_class_map_rejected_and_custom_loader_never_accesses_labels(tmp_path):
     assert not backend.calls
     metrics = task.val(dataset=dataset.select([0]), verbose=False)
     assert metrics.seen == 1 and metrics.accuracy == 1
-    assert backend.calls[0].image.size == (31, 21)
+    image, = backend.calls[0].images
+    assert image.size == (31, 21)
     assert not hasattr(task, "labels")
     validator = AttributesValidator(task, dataset, verbose=False)
     validator.init_metrics()
@@ -440,12 +441,12 @@ def test_call_attributes_override_defaults_without_mutation(configured):
     assert task((image, {"size": ["small", "large"]})).attributes == {"size": "large"}
     assert "custom blue description" in backend.calls[0].instruction
     assert "Inspect the cropped subject." in backend.calls[0].instruction
-    assert set(backend.calls[0].response_spec.schema["$defs"]["AttributeValues"]["required"]) == set(override)
+    assert set(backend.calls[0].prediction_spec.schema["$defs"]["AttributeValues"]["required"]) == set(override)
     assert (task.attributes, task.context, task._spec, task._instruction) == state
     if configured:
         assert pipeline(image).attributes == {"material": "wood"}
         assert "Constructor description" in backend.calls[-1].instruction
-        assert backend.calls[-1].response_spec is state[2]
+        assert backend.calls[-1].prediction_spec is state[2]
     else:
         with pytest.raises(ValueError, match="at construction or when called"):
             task(image)
@@ -480,7 +481,7 @@ def test_call_specific_response_validation_and_failure_preserve_defaults():
     assert task._spec is original_spec and task._instruction == original_instruction
     assert task.attributes == {"material": {"wood": ""}}
     assert task(image).attributes == {"material": "wood"}
-    assert backend.calls[0].response_spec.schema != backend.calls[1].response_spec.schema
+    assert backend.calls[0].prediction_spec.schema != backend.calls[1].prediction_spec.schema
 
 
 def test_dynamic_attributes_pipeline_composition():
@@ -533,7 +534,7 @@ def test_val_discovers_schema_and_keeps_fixed_call_overrides(tmp_path, http, sou
     assert all(isinstance(value, tuple) and len(value) == 2 for value in inputs)
     assert all(value[1] == inputs[0][1] for value in inputs)
     assert set(inputs[0][1]) == {"cleanliness", "material"}
-    assert all(call.response_spec.schema == backend.calls[0].response_spec.schema for call in backend.calls)
+    assert all(call.prediction_spec.schema == backend.calls[0].prediction_spec.schema for call in backend.calls)
     assert len({call.instruction for call in backend.calls}) == 1
     assert len(http[1]) == (2 if source == "named" else 0)
     metrics = task.val(max_samples=1, verbose=False, **settings)

@@ -60,7 +60,7 @@ class Backend:
         self.calls.append(request)
         if isinstance(response, Exception):
             raise response
-        return ModelResponse(response)
+        return ModelResponse((response,))
 
 
 # Expected strings obtained using process_punctuation then process_digit_article
@@ -197,7 +197,7 @@ def test_validator_preserves_questions_context_schema_and_gold_isolation(tmp_pat
         assert not any(secret in call.instruction for secret in (
             "DEFAULT_QUESTION", "GOLD_ANSWER_SECRET", "QUESTION_TYPE_SECRET", "MULTIPLE_CHOICE_SECRET",
         ))
-        assert call.response_spec is original_spec
+        assert call.prediction_spec is original_spec
     assert metrics.seen == 3 and metrics.unique_images == 2
     assert set(metrics.speed) == {"load", "inference", "metrics"}
     assert metrics.elapsed_seconds > 0

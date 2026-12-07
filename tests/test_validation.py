@@ -55,7 +55,7 @@ class Backend:
         self.calls.append(request)
         if isinstance(response, Exception):
             raise response
-        return ModelResponse(response)
+        return ModelResponse((response,))
 
 
 def box(label, x1=0.25, y1=0.25, x2=0.75, y2=0.75):
@@ -80,7 +80,7 @@ def test_classification_uses_dataset_labels_and_keeps_failures(tmp_path):
     assert metrics.failures[0]["message"] == "unavailable"
     assert metrics.failures[0]["im_file"].endswith("dog/0.png")
     assert len(backend.calls) == 4
-    assert all(call.image.size == (120, 60) for call in backend.calls)
+    assert all(len(call.images) == 1 and call.images[0].size == (120, 60) for call in backend.calls)
     assert set(metrics.speed) == {"load", "inference", "metrics"}
     assert all(value >= 0 for value in metrics.speed.values())
 
@@ -284,12 +284,12 @@ def test_validation_overrides_labels_without_mutating_task(tmp_path, custom_load
     request = backend.calls[0]
     assert "Keep this context." in request.instruction
     assert "Original description" not in request.instruction
-    assert "original" not in json.dumps(request.response_spec.schema)
-    assert all(label in json.dumps(request.response_spec.schema) for label in labels)
+    assert "original" not in json.dumps(request.prediction_spec.schema)
+    assert all(label in json.dumps(request.prediction_spec.schema) for label in labels)
     assert task.labels == {"original": "Original description"}
     assert task._spec is spec and task._instruction == instruction
     task(dataset[0]["image"])
-    assert backend.calls[1].response_spec is spec
+    assert backend.calls[1].prediction_spec is spec
 
 
 @pytest.mark.parametrize("task_type", [Classify, Detect])
@@ -446,7 +446,7 @@ class Dataset:
     features = {'image': object(), 'label': SimpleNamespace(names=['cat'])}
     def __iter__(self):
         yield {'image': cv2.imread(str(next(Path(sys.argv[1]).rglob('*.png'))))[:, :, ::-1], 'label': 0}
-task = Classify(lambda request: ModelResponse({'labels': ['cat']}), ['cat'])
+task = Classify(lambda request: ModelResponse(({'labels': ['cat']},)), ['cat'])
 assert task.val(dataset=Dataset(), verbose=False).top1 == 1
 try:
     load_yolo('unused.yaml')

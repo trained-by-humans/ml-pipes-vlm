@@ -20,6 +20,11 @@ Import from `ml_pipes.vlm`. `model` must be a callable `ModelBackend`, normally
 | `Describe(model, *, context=None)` | `ImageInput` | `DescriptionResult` with one factual natural-language description |
 | `Answer(model, question=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, str]` | `AnswerResult` with an answer or an unanswerable outcome |
 
+Each task also accepts a nonempty `list[ImageInput]`, returning
+`BatchResult[T]` for the corresponding result type `T`. Wherever the table
+allows a tuple, `tuple[list[ImageInput], Settings]` applies the settings to the
+whole list. [Multiple images](tasks.md#multiple-images-in-one-request)
+
 Ground's `geometry` constructor setting accepts `"box"` (default) or `"point"`.
 By default, the expression guides how many locations to return.
 `single_target=True` returns one location when the model resolves a unique
@@ -84,6 +89,7 @@ Import from `ml_pipes.vlm`. All result types are frozen dataclasses.
 
 | Type | Fields |
 |---|---|
+| `BatchResult[T]` | `results: tuple[T, ...]` in input order; `usage: Usage \| None` for the full request |
 | `BoxInstance` | `box`: `float64` array of shape `(4,)`, pixel `xyxy`; `label`: `str` or `None` |
 | `PointInstance` | `point`: `float64` array of shape `(2,)`, pixel `xy` |
 | `ClassificationResult` | `labels: tuple[str, ...]`; `scores: Mapping[str, float]` or `None` (default) |
@@ -122,10 +128,9 @@ Import from `ml_pipes.vlm`.
 
 | API | Contract |
 |---|---|
-| `ModelBackend` | Protocol: `__call__(request: ModelRequest) -> ModelResponse` |
+| `ModelBackend` | `__call__(request: ModelRequest) -> ModelResponse` |
 | `PydanticAIBackend(model, *, output_mode="prompted", retries=0)` | `model` must be an initialized `pydantic_ai.models.Model` |
 | `TransformersModel(model, processor, *, model_name, max_new_tokens=4096)` | PydanticAI `Model` adapter for loaded decoder-only image/text weights and a compatible processor; prompted output only |
-| `backend(request: ModelRequest)` | Returns `ModelResponse` |
 
 | Parameter | Allowed values |
 |---|---|
@@ -140,9 +145,9 @@ The communication types are frozen dataclasses:
 
 | Type | Fields |
 |---|---|
-| `ModelRequest` | `image: ImagePayload`; `instruction: str`; `response_spec: ResponseSpec` |
-| `ResponseSpec` | `schema: Mapping[str, object]`; `validate: Callable[[object], Mapping[str, object]]` |
-| `ModelResponse` | `data: Mapping[str, object]`; keyword-only `usage: Usage | None = None` |
+| `ModelRequest` | Nonempty `images: tuple[ImagePayload, ...]` in input order; shared `instruction: str`; per-image `prediction_spec: PredictionSpec` |
+| `PredictionSpec` | Per-image `schema: Mapping[str, object]`; `validate: Callable[[object], Mapping[str, object]]` |
+| `ModelResponse` | `predictions: tuple[Mapping[str, object], ...]` in input order; `usage: Usage \| None` for the entire request |
 
 See [model backends](model-backends.md) for provider setup, output modes,
 retries, and custom backend integration. The

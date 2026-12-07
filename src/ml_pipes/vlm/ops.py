@@ -1,29 +1,49 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from time import perf_counter
-from typing import Any, Literal, TypeAlias, overload
+from typing import Any, Literal, TypeAlias, TypeVar, get_args, get_origin, overload
 
 from ml_pipes.core import Operator
 from ml_pipes.vision import ImagePayload
 
-from ._images import ImageInput, load_image, validate_image
+from ._images import ImageInput, load_image
 from ._schemas import (
     answer_spec, attributes_spec, classification_spec, description_spec,
     detection_spec, grounding_spec,
 )
-from .errors import InvalidModelResponseError
+from .errors import InvalidModelResponseError, ResponseSchemaError
 from .types import (
-    AnswerResult, AttributePredictionResult, ClassificationResult,
+    AnswerResult, AttributePredictionResult, BatchResult, ClassificationResult,
     DescriptionResult, DetectionResult, GroundingResult,
-    ModelBackend, ModelRequest, ModelResponse, ResponseSpec,
+    ModelBackend, ModelRequest, ModelResponse, PredictionSpec, Usage,
 )
 
 __all__ = ["Classify", "ClassifyMultiLabel", "Detect", "Ground", "Attributes", "Describe", "Answer"]
 
 LabelChoices: TypeAlias = Sequence[str] | Mapping[str, str]
 AttributeChoices: TypeAlias = Mapping[str, LabelChoices]
+_Image = TypeVar("_Image", bound=ImageInput)
+_Result = TypeVar("_Result")
+_Prediction: TypeAlias = Mapping[str, object]
+
+
+def _contract(
+    upstream: Any, result: Any, settings: Any = None, *, configured: bool = True,
+) -> tuple[tuple[Any, ...], Any]:
+    tuple_args = get_args(upstream) if get_origin(upstream) is tuple else ()
+    image_type = tuple_args[0] if tuple_args else upstream
+    multiple = image_type is list or get_origin(image_type) is list
+    # The upstream shape selects the mode. A read-only sequence contract lets
+    # ml-pipes validate narrower element types such as list[str].
+    images = Sequence[ImageInput] if multiple else ImageInput
+    if settings is None:
+        inputs = images
+    else:
+        override = tuple[images, settings]
+        inputs = images | override if configured else override
+    return (inputs,), BatchResult[result] if multiple else result
 
 
 def _text(value: str, name: str) -> str:
@@ -87,22 +107,19 @@ class _Task:
     ``_instruction`` and ``_spec`` to their request defaults. A default may be
     ``None`` when the corresponding value must be supplied per call.
 
-    Subclasses implement a typed ``__call__`` that validates task inputs, loads
-    an ``ImagePayload``, resolves concrete instructions and a ``ResponseSpec``,
-    calls ``_predict``, and converts its validated data into a task result,
-    forwarding the response's usage.
-    Per-call values are passed as arguments to ``_predict`` without changing
-    the stored defaults. Missing required inputs fail before model execution.
+    Subclasses implement a typed ``__call__`` that resolves task settings and
+    passes them to ``_run`` with the task's result converter. Per-call settings
+    leave stored defaults intact.
 
-    Concrete operators use ``@Operator``. Tasks with configuration-dependent
-    input types also implement ``resolve_contract``. New task types supply
+    Concrete operators use ``@Operator`` and resolve the result type from the
+    upstream input shape. New task types supply
     their evaluator through ``val(validator=...)``.
     """
 
     model: ModelBackend
     context: str | None
     _instruction: str | None
-    _spec: ResponseSpec | None
+    _spec: PredictionSpec | None
 
     def val(self, dataset=None, *, validator=None, **kwargs):
         """Evaluate a loaded dataset, or load this task's default evaluation dataset.
@@ -158,30 +175,43 @@ class _Task:
         self.model = model
         self.context = context
 
-    def _predict(
-        self, image: ImagePayload, *, instruction: str | None = None,
-        response_spec: ResponseSpec | None = None,
-    ) -> ModelResponse:
-        """Execute a request and return validated data with its usage.
-
-        ``image`` must already be an ``ImagePayload``. Omitted instructions
-        and response specifications use ``_instruction`` and ``_spec``;
-        subclasses must resolve any ``None`` defaults before calling here.
-        Context is appended to the request without changing stored defaults.
-        Input loading and task-result conversion belong in ``__call__``.
-        """
-        validate_image(image)
+    def _run(
+        self, image: ImageInput | list[ImageInput], convert: Callable[[ImagePayload, _Prediction, Usage | None], _Result], *,
+        instruction: str | None = None,
+        prediction_spec: PredictionSpec | None = None,
+    ) -> _Result | BatchResult[_Result]:
         if instruction is None:
             instruction = self._instruction
-        if response_spec is None:
-            response_spec = self._spec
+        if prediction_spec is None:
+            prediction_spec = self._spec
+        assert instruction is not None and prediction_spec is not None
         if self.context is not None:
             instruction += "\nContext: " + self.context
         instruction += "\nProvide a prediction matching the requested response schema."
-        response = self.model(ModelRequest(image, instruction, response_spec))
+        grouped = isinstance(image, list)
+        images = image if grouped else [image]
+        if not images:
+            raise ValueError("A multi-image call requires at least one image")
+        payloads = tuple(load_image(item) for item in images)
+        response = self.model(ModelRequest(payloads, instruction, prediction_spec))
         if not isinstance(response, ModelResponse):
             raise InvalidModelResponseError("The backend must return a ModelResponse")
-        return ModelResponse(data=response_spec.validate(response.data), usage=response.usage)
+        try:
+            if len(response.predictions) != len(payloads):
+                raise ResponseSchemaError("The backend must return one prediction per image")
+            usage = None if grouped else response.usage
+            results = tuple(
+                convert(payload, prediction_spec.validate(prediction), usage)
+                for payload, prediction in zip(payloads, response.predictions, strict=True)
+            )
+        except InvalidModelResponseError as exc:
+            exc.usage = response.usage
+            raise
+        return BatchResult(results, usage=response.usage) if grouped else results[0]
+
+
+def _classification_result(_image: ImagePayload, prediction: _Prediction, usage: Usage | None) -> ClassificationResult:
+    return ClassificationResult(labels=tuple(prediction["labels"]), usage=usage)
 
 
 @Operator
@@ -202,30 +232,28 @@ class Classify(_Task):
     @overload
     def __call__(self, image: tuple[ImageInput, LabelChoices]) -> ClassificationResult: ...
 
-    def __call__(self, image: Any) -> ClassificationResult:
-        response_spec, instruction = self._spec, self._instruction
+    @overload
+    def __call__(self, image: list[_Image] | tuple[list[_Image], LabelChoices]) -> BatchResult[ClassificationResult]: ...
+
+    def __call__(self, image: Any) -> ClassificationResult | BatchResult[ClassificationResult]:
+        prediction_spec, instruction = self._spec, self._instruction
         if isinstance(image, tuple):
             if len(image) != 2:
                 raise ValueError("Classify requires an image or an (image, labels) tuple")
             image, choices = image
             labels = _choices(choices)
-            response_spec = classification_spec(labels, multiple=False)
+            prediction_spec = classification_spec(labels, multiple=False)
             instruction = _classification_instruction(labels)
         elif self.labels is None:
             raise ValueError("Classify requires labels at construction or when called")
-        image = load_image(image)
-        response = self._predict(image, instruction=instruction, response_spec=response_spec)
-        return ClassificationResult(labels=tuple(response.data["labels"]), usage=response.usage)
+        return self._run(image, _classification_result, instruction=instruction, prediction_spec=prediction_spec)
 
     def resolve_contract(
         self,
         upstream_annotation: Any,
         validation_error_type: type[Exception],
     ) -> tuple[tuple[Any, ...], Any]:
-        del upstream_annotation, validation_error_type
-        if self.labels is None:
-            return (tuple[ImageInput, LabelChoices],), ClassificationResult
-        return (ImageInput | tuple[ImageInput, LabelChoices],), ClassificationResult
+        return _contract(upstream_annotation, ClassificationResult, LabelChoices, configured=self.labels is not None)
 
 
 @Operator
@@ -243,10 +271,19 @@ class ClassifyMultiLabel(_Task):
             "Allowed labels and descriptions: " + json.dumps(self.labels)
         )
 
-    def __call__(self, image: ImageInput) -> ClassificationResult:
-        image = load_image(image)
-        response = self._predict(image)
-        return ClassificationResult(labels=tuple(response.data["labels"]), usage=response.usage)
+    @overload
+    def __call__(self, image: ImageInput) -> ClassificationResult: ...
+
+    @overload
+    def __call__(self, image: list[_Image]) -> BatchResult[ClassificationResult]: ...
+
+    def __call__(self, image: Any) -> ClassificationResult | BatchResult[ClassificationResult]:
+        return self._run(image, _classification_result)
+
+    def resolve_contract(
+        self, upstream_annotation: Any, validation_error_type: type[Exception],
+    ) -> tuple[tuple[Any, ...], Any]:
+        return _contract(upstream_annotation, ClassificationResult)
 
 
 def _pixel_box(box: Mapping[str, float], image: ImagePayload) -> tuple[float, float, float, float]:
@@ -289,25 +326,30 @@ class Detect(_Task):
     @overload
     def __call__(self, image: tuple[ImageInput, LabelChoices]) -> DetectionResult: ...
 
-    def __call__(self, image: Any) -> DetectionResult:
-        response_spec, instruction = self._spec, self._instruction
+    @overload
+    def __call__(self, image: list[_Image] | tuple[list[_Image], LabelChoices]) -> BatchResult[DetectionResult]: ...
+
+    def __call__(self, image: Any) -> DetectionResult | BatchResult[DetectionResult]:
+        prediction_spec, instruction = self._spec, self._instruction
         if isinstance(image, tuple):
             if len(image) != 2:
                 raise ValueError("Detect requires an image or an (image, labels) tuple")
             image, choices = image
             labels = _choices(choices)
-            response_spec = detection_spec(labels)
+            prediction_spec = detection_spec(labels)
             instruction = _detection_instruction(labels)
         elif self.labels is None:
             raise ValueError("Detect requires labels at construction or when called")
-        image = load_image(image)
-        response = self._predict(image, instruction=instruction, response_spec=response_spec)
-        detections = response.data["detections"]
+        return self._run(image, self._result, instruction=instruction, prediction_spec=prediction_spec)
+
+    @staticmethod
+    def _result(image: ImagePayload, prediction: _Prediction, usage: Usage | None) -> DetectionResult:
+        detections = prediction["detections"]
         return DetectionResult(
             boxes=[_pixel_box(item["box"], image) for item in detections],
             labels=tuple(item["label"] for item in detections),
             image_size=image.size,
-            usage=response.usage,
+            usage=usage,
         )
 
     def resolve_contract(
@@ -315,10 +357,7 @@ class Detect(_Task):
         upstream_annotation: Any,
         validation_error_type: type[Exception],
     ) -> tuple[tuple[Any, ...], Any]:
-        del upstream_annotation, validation_error_type
-        if self.labels is None:
-            return (tuple[ImageInput, LabelChoices],), DetectionResult
-        return (ImageInput | tuple[ImageInput, LabelChoices],), DetectionResult
+        return _contract(upstream_annotation, DetectionResult, LabelChoices, configured=self.labels is not None)
 
 
 @Operator
@@ -376,7 +415,10 @@ class Ground(_Task):
     @overload
     def __call__(self, image: tuple[ImageInput, str]) -> GroundingResult: ...
 
-    def __call__(self, image: Any) -> GroundingResult:
+    @overload
+    def __call__(self, image: list[_Image] | tuple[list[_Image], str]) -> BatchResult[GroundingResult]: ...
+
+    def __call__(self, image: Any) -> GroundingResult | BatchResult[GroundingResult]:
         target = self.target
         if isinstance(image, tuple):
             if len(image) != 2:
@@ -385,15 +427,15 @@ class Ground(_Task):
         if target is None:
             raise ValueError("Ground requires a target at construction or when called")
         target = _text(target, "target")
-        image = load_image(image)
-        response = self._predict(
-            image, instruction=self._instruction + "\nTarget: " + json.dumps(target)
+        return self._run(
+            image, self._result, instruction=self._instruction + "\nTarget: " + json.dumps(target)
         )
-        data = response.data
-        box = data.get("box")
-        point = data.get("point")
-        boxes = (box,) if box is not None else data.get("boxes", ())
-        points = (point,) if point is not None else data.get("points", ())
+
+    def _result(self, image: ImagePayload, prediction: _Prediction, usage: Usage | None) -> GroundingResult:
+        box = prediction.get("box")
+        point = prediction.get("point")
+        boxes = (box,) if box is not None else prediction.get("boxes", ())
+        points = (point,) if point is not None else prediction.get("points", ())
         return GroundingResult(
             boxes=tuple(_pixel_box(box, image) for box in boxes),
             image_size=image.size,
@@ -402,7 +444,7 @@ class Ground(_Task):
                 (point["x"] * image.width, point["y"] * image.height)
                 for point in points
             ),
-            usage=response.usage,
+            usage=usage,
         )
 
     def resolve_contract(
@@ -410,11 +452,7 @@ class Ground(_Task):
         upstream_annotation: Any,
         validation_error_type: type[Exception],
     ) -> tuple[tuple[Any, ...], Any]:
-        # Publish the configured boundary here; overloads describe direct calls.
-        del upstream_annotation, validation_error_type
-        if self.target is None:
-            return (tuple[ImageInput, str],), GroundingResult
-        return (ImageInput | tuple[ImageInput, str],), GroundingResult
+        return _contract(upstream_annotation, GroundingResult, str, configured=self.target is not None)
 
 
 @Operator
@@ -439,30 +477,36 @@ class Attributes(_Task):
     @overload
     def __call__(self, image: tuple[ImageInput, AttributeChoices]) -> AttributePredictionResult: ...
 
-    def __call__(self, image: Any) -> AttributePredictionResult:
-        response_spec, instruction = self._spec, self._instruction
+    @overload
+    def __call__(
+        self, image: list[_Image] | tuple[list[_Image], AttributeChoices],
+    ) -> BatchResult[AttributePredictionResult]: ...
+
+    def __call__(self, image: Any) -> AttributePredictionResult | BatchResult[AttributePredictionResult]:
+        prediction_spec, instruction = self._spec, self._instruction
         if isinstance(image, tuple):
             if len(image) != 2:
                 raise ValueError("Attributes requires an image or an (image, attributes) tuple")
             image, choices = image
             attributes = _attribute_choices(choices)
-            response_spec = attributes_spec(attributes)
+            prediction_spec = attributes_spec(attributes)
             instruction = _attributes_instruction(attributes)
         elif self.attributes is None:
             raise ValueError("Attributes requires attribute choices at construction or when called")
-        image = load_image(image)
-        response = self._predict(image, instruction=instruction, response_spec=response_spec)
-        return AttributePredictionResult(attributes=dict(response.data["attributes"]), usage=response.usage)
+        return self._run(image, self._result, instruction=instruction, prediction_spec=prediction_spec)
+
+    @staticmethod
+    def _result(_image: ImagePayload, prediction: _Prediction, usage: Usage | None) -> AttributePredictionResult:
+        return AttributePredictionResult(attributes=dict(prediction["attributes"]), usage=usage)
 
     def resolve_contract(
         self,
         upstream_annotation: Any,
         validation_error_type: type[Exception],
     ) -> tuple[tuple[Any, ...], Any]:
-        del upstream_annotation, validation_error_type
-        if self.attributes is None:
-            return (tuple[ImageInput, AttributeChoices],), AttributePredictionResult
-        return (ImageInput | tuple[ImageInput, AttributeChoices],), AttributePredictionResult
+        return _contract(
+            upstream_annotation, AttributePredictionResult, AttributeChoices, configured=self.attributes is not None,
+        )
 
 
 @Operator
@@ -479,10 +523,23 @@ class Describe(_Task):
             "unsupported by the image."
         )
 
-    def __call__(self, image: ImageInput) -> DescriptionResult:
-        image = load_image(image)
-        response = self._predict(image)
-        return DescriptionResult(description=response.data["description"], usage=response.usage)
+    @overload
+    def __call__(self, image: ImageInput) -> DescriptionResult: ...
+
+    @overload
+    def __call__(self, image: list[_Image]) -> BatchResult[DescriptionResult]: ...
+
+    def __call__(self, image: Any) -> DescriptionResult | BatchResult[DescriptionResult]:
+        return self._run(image, self._result)
+
+    @staticmethod
+    def _result(_image: ImagePayload, prediction: _Prediction, usage: Usage | None) -> DescriptionResult:
+        return DescriptionResult(description=prediction["description"], usage=usage)
+
+    def resolve_contract(
+        self, upstream_annotation: Any, validation_error_type: type[Exception],
+    ) -> tuple[tuple[Any, ...], Any]:
+        return _contract(upstream_annotation, DescriptionResult)
 
 
 @Operator
@@ -511,7 +568,10 @@ class Answer(_Task):
     @overload
     def __call__(self, image: tuple[ImageInput, str]) -> AnswerResult: ...
 
-    def __call__(self, image: Any) -> AnswerResult:
+    @overload
+    def __call__(self, image: list[_Image] | tuple[list[_Image], str]) -> BatchResult[AnswerResult]: ...
+
+    def __call__(self, image: Any) -> AnswerResult | BatchResult[AnswerResult]:
         question = self.question
         if isinstance(image, tuple):
             if len(image) != 2:
@@ -520,18 +580,17 @@ class Answer(_Task):
         if question is None:
             raise ValueError("Answer requires a question at construction or when called")
         question = _text(question, "question")
-        image = load_image(image)
-        response = self._predict(
-            image, instruction=self._instruction + "\nQuestion: " + json.dumps(question)
+        return self._run(
+            image, self._result, instruction=self._instruction + "\nQuestion: " + json.dumps(question)
         )
-        return AnswerResult(status=response.data["status"], answer=response.data["answer"], usage=response.usage)
+
+    @staticmethod
+    def _result(_image: ImagePayload, prediction: _Prediction, usage: Usage | None) -> AnswerResult:
+        return AnswerResult(status=prediction["status"], answer=prediction["answer"], usage=usage)
 
     def resolve_contract(
         self,
         upstream_annotation: Any,
         validation_error_type: type[Exception],
     ) -> tuple[tuple[Any, ...], Any]:
-        del upstream_annotation, validation_error_type
-        if self.question is None:
-            return (tuple[ImageInput, str],), AnswerResult
-        return (ImageInput | tuple[ImageInput, str],), AnswerResult
+        return _contract(upstream_annotation, AnswerResult, str, configured=self.question is not None)

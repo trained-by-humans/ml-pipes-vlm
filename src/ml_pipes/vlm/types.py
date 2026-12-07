@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Literal, Protocol, TypeVar
+from typing import Generic, Literal, Protocol, TypeVar
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -13,8 +13,8 @@ from ml_pipes.vision import ImagePayload
 
 __all__ = [
     "BoxInstance", "PointInstance", "ClassificationResult", "DetectionResult",
-    "GroundingResult", "AttributePredictionResult", "DescriptionResult", "AnswerResult", "ResponseSpec",
-    "Usage", "ModelRequest", "ModelResponse", "ModelBackend",
+    "GroundingResult", "AttributePredictionResult", "DescriptionResult", "AnswerResult", "PredictionSpec",
+    "Usage", "BatchResult", "ModelRequest", "ModelResponse", "ModelBackend",
 ]
 
 
@@ -40,6 +40,17 @@ class Usage:
     @property
     def total_tokens(self) -> int:
         return self.input_tokens + self.output_tokens
+
+
+_Item = TypeVar("_Item", covariant=True)
+
+
+@dataclass(frozen=True)
+class BatchResult(Generic[_Item]):
+    """Per-image results in input order and usage for their shared request."""
+
+    results: tuple[_Item, ...]
+    usage: Usage | None = field(default=None, kw_only=True, compare=False)
 
 
 @dataclass(frozen=True)
@@ -231,21 +242,27 @@ class AnswerResult:
 
 
 @dataclass(frozen=True)
-class ResponseSpec:
+class PredictionSpec:
+    """Schema and validator for one image's prediction."""
+
     schema: Mapping[str, object]
     validate: Callable[[object], Mapping[str, object]] = field(repr=False)
 
 
 @dataclass(frozen=True)
 class ModelRequest:
-    image: ImagePayload
+    """Ordered images with a shared instruction and a per-image response spec."""
+
+    images: tuple[ImagePayload, ...]
     instruction: str
-    response_spec: ResponseSpec
+    prediction_spec: PredictionSpec
 
 
 @dataclass(frozen=True)
 class ModelResponse:
-    data: Mapping[str, object]
+    """Predictions in input-image order and usage for the model request."""
+
+    predictions: tuple[Mapping[str, object], ...]
     usage: Usage | None = field(default=None, kw_only=True, compare=False)
 
 

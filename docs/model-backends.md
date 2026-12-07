@@ -216,16 +216,19 @@ must support image input. Pass `backend` to a [task](tasks.md).
 ## Custom backends
 
 Implement the callable `ModelBackend` protocol to integrate another runtime.
-Each call receives a `ModelRequest` with the decoded image, task instruction,
-and `ResponseSpec`. The spec contains the JSON Schema and a validation callable.
-Return a `ModelResponse` containing the structured output mapping.
-Optionally pass `usage=Usage(...)` to include token counts and costs in task
-results; import `Usage` from `ml_pipes.vlm`.
+Each call receives a `ModelRequest` with one or more ordered image payloads,
+a shared instruction, and a per-image `PredictionSpec`. Return one `ModelResponse`
+with a prediction per image in input order and optional `Usage` for the whole
+request. A single-image adapter uses the same contract and can reject larger
+requests or explicitly process them as separate calls and aggregate their usage.
 
-The task validates the returned data before converting it into its public result.
-Backends can also use `response_spec.validate(data)` to validate responses and
-provide correction feedback. The backend handles the shared request/response
-contract; it does not need separate logic for each task.
+`PydanticAIBackend` uses the prediction schema for a single image and builds a
+grouped response schema for multiple images. It assigns image IDs when building
+the prompt and uses them to restore input order.
+
+The task validates each prediction before converting it into its public result.
+Backends can also use `prediction_spec.validate(data)` on each prediction to
+provide correction feedback.
 
 See the [backend API](reference.md#model-integration) for types and signatures,
 and [response errors](#response-errors) for execution and response failures.

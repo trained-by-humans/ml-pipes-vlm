@@ -25,7 +25,27 @@ PIL images are converted to RGB automatically.
 
 Payloads must contain nonempty uint8 arrays: HWC RGB/BGR with three channels,
 or HW GRAY. Convert normalized floats, CHW arrays, or alpha images before
-calling a task. Each call handles one image.
+calling a task.
+
+### Multiple images in one request
+
+Pass a nonempty list to send separate attachments with one shared instruction.
+Use a model route that supports multiple images and the configured output mode.
+For tasks that accept a call-time override, put the image list and the shared
+override in the same tuple used for single-image calls.
+
+```python
+from ml_pipes.vlm import Ground
+
+ground = Ground(backend, geometry="point", single_target=True)
+batch = ground((["first.jpg", "second.jpg"], "the red cup"))
+first, second = batch.results  # In input order
+```
+
+The list call returns a `BatchResult` even for one image. A list of one sends
+the same model request as a single-image call. A malformed reply or
+an invalid image ID fails the shared call after any configured correction
+attempts. The individual results use the same types as single-image calls.
 
 ## Labels, descriptions, and context
 
@@ -213,6 +233,9 @@ if result.usage is not None:
 ```
 
 PydanticAI usage includes structured-output correction attempts for that call.
+For a shared multi-image request, `BatchResult.usage` covers the entire request
+and each item has `usage=None`. On a terminal response error, PydanticAI exposes
+available usage on the exception.
 Cached input tokens and reasoning output tokens are included in the respective
 input/output totals. `requests` counts agent model-response steps; SDK transport
 retries may be unobservable. A positive `unmeasured_requests` means some responses
@@ -238,6 +261,14 @@ result = pipeline("image.jpg")
 result = pipeline(("image.jpg", "the person on the right"))
 ```
 
+Use the input type to select the batch contract when the task starts the
+pipeline. A preceding operator can also supply the list type.
+
+```python
+pipeline.validate(pipeline_input_type=list[str], strict=True)
+batch = pipeline(["first.jpg", "second.jpg"])
+```
+
 The pipeline passes a tuple as one argument. Grounding without a default target
 requires `(image, target)`; attributes without default choices requires
 `(image, attributes)`. Answer without a default question requires
@@ -251,14 +282,14 @@ interface may change. Subclasses follow this convention:
 
 | Member | Subclass responsibility |
 |---|---|
-| `__init__` | Call `_configure(model, context)`, then set `_instruction` and `_spec` (`ResponseSpec`) defaults |
-| `__call__` | Validate task inputs, load an `ImagePayload`, call `_predict()`, and convert `response.data` into a result, forwarding `response.usage` |
-| `resolve_contract` | Declare input types when they depend on instance configuration |
+| `__init__` | Call `_configure(model, context)`, then set `_instruction` and `_spec` (`PredictionSpec`) defaults |
+| `__call__` | Resolve task settings and call `_run()` with the task's result converter |
+| `resolve_contract` | Declare the input and result types for the upstream shape and task configuration |
 
 An instruction or response specification may default to `None` when supplied
-per call. Resolve it before calling `_predict(image, instruction=...,
-response_spec=...)`. Keep overrides local to the call. `_predict()` appends
-context and returns a `ModelResponse` with validated data and the backend's usage.
+per call. Resolve it before calling `_run()`. The shared execution path loads
+images, appends context, validates the response, and calls the converter for
+each image with its validated prediction.
 
 Decorate concrete tasks with `@Operator` and annotate their input and result
 types for pipeline integration. New task types use
