@@ -175,8 +175,28 @@ class _Task:
         self.model = model
         self.context = context
 
+    @overload
     def _run(
-        self, image: ImageInput | list[ImageInput], convert: Callable[[ImagePayload, _Prediction], _Result], *,
+        self,
+        image: ImageInput,
+        convert: Callable[[ImagePayload, _Prediction], _Result], *,
+        instruction: str | None = None,
+        prediction_spec: PredictionSpec | None = None,
+    ) -> TaskOutput[_Result]: ...
+
+    @overload
+    def _run(
+        self,
+        image: list[_Image],
+        convert: Callable[[ImagePayload, _Prediction], _Result], *,
+        instruction: str | None = None,
+        prediction_spec: PredictionSpec | None = None,
+    ) -> TaskOutput[list[_Result]]: ...
+
+    def _run(
+        self,
+        image: ImageInput | list[_Image],
+        convert: Callable[[ImagePayload, _Prediction], _Result], *,
         instruction: str | None = None,
         prediction_spec: PredictionSpec | None = None,
     ) -> TaskOutput[_Result] | TaskOutput[list[_Result]]:
@@ -193,7 +213,10 @@ class _Task:
         if not images:
             raise ValueError("A multi-image call requires at least one image")
         payloads = tuple(load_image(item) for item in images)
-        response = self.model(ModelRequest(payloads, instruction, prediction_spec))
+
+        request = ModelRequest(payloads, instruction, prediction_spec)
+        response = self.model(request)
+
         if not isinstance(response, ModelResponse):
             raise InvalidModelResponseError("The backend must return a ModelResponse")
         try:
