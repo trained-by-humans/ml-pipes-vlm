@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import is_dataclass, replace
 from decimal import Decimal
 from pathlib import Path
+from typing import Union
 
 import cv2
 import numpy as np
@@ -152,6 +153,39 @@ def test_batch_pipeline_composes_with_typed_producer_and_consumer(image):
         Pipeline([task, Map(unwrap)]).validate(pipeline_input_type=ImagePayload, strict=True)
     with pytest.raises(PipelineValidationError):
         Pipeline([task]).validate(pipeline_input_type=list[int], strict=True)
+
+
+@pytest.mark.parametrize("input_form", ["images", "override", "either"])
+def test_pipeline_accepts_union_of_single_and_grouped_images(image, input_form):
+    def select_images(images: list[ImagePayload]) -> ImagePayload | list[ImagePayload]:
+        return images[0] if len(images) == 1 else images
+
+    def with_labels(images: list[ImagePayload]) -> tuple[Union[ImagePayload, list[ImagePayload]], list[str]]:
+        return select_images(images), ["cup"]
+
+    def with_optional_labels(images: list[ImagePayload]) -> ImagePayload | tuple[list[ImagePayload], list[str]]:
+        return images[0] if len(images) == 1 else (images, ["cup"])
+
+    def backend(request):
+        return ModelResponse(tuple({"labels": ["cup"]} for _ in request.images))
+
+    select = {"images": select_images, "override": with_labels, "either": with_optional_labels}[input_form]
+    task = Classify(backend, labels=None if input_form == "override" else ["cup"])
+    pipeline = Pipeline([select, task])
+    contract = pipeline.validate(pipeline_input_type=list[ImagePayload], strict=True)
+    assert contract.output_type == TaskOutput[ClassificationPrediction] | TaskOutput[list[ClassificationPrediction]]
+    prediction = ClassificationPrediction(("cup",))
+    assert pipeline([image]).result == prediction
+    assert pipeline([image, image]).result == [prediction, prediction]
+
+
+@pytest.mark.parametrize("invalid_branch", [list[int], tuple[ImagePayload, ImagePayload]])
+def test_pipeline_rejects_unsupported_union_members(invalid_branch):
+    backend, _ = backend_for({})
+    pipeline = Pipeline([Classify(backend, ["cup"])])
+    input_type = ImagePayload | list[ImagePayload] | invalid_branch
+    with pytest.raises(PipelineValidationError, match="contract mismatch"):
+        pipeline.validate(pipeline_input_type=input_type, strict=True)
 
 
 @pytest.mark.parametrize(("records", "error"), [

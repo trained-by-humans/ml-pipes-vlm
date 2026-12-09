@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 from time import perf_counter
-from typing import Any, Literal, TypeAlias, TypeVar, get_args, get_origin, overload
+from types import UnionType
+from typing import Any, Literal, TypeAlias, TypeVar, Union, get_args, get_origin, overload
 
 from ml_pipes.core import Operator
+from ml_pipes.validation import is_assignable
 from ml_pipes.vision import ImagePayload
 
 from ._images import ImageInput, load_image
@@ -29,21 +31,40 @@ _Result = TypeVar("_Result")
 _Prediction: TypeAlias = Mapping[str, object]
 
 
+def _union_members(annotation: Any) -> tuple[Any, ...]:
+    return get_args(annotation) if get_origin(annotation) in (Union, UnionType) else (annotation,)
+
+
 def _contract(
     upstream: Any, prediction: Any, settings: Any = None, *, configured: bool = True,
 ) -> tuple[tuple[Any, ...], Any]:
-    tuple_args = get_args(upstream) if get_origin(upstream) is tuple else ()
-    image_type = tuple_args[0] if tuple_args else upstream
-    multiple = image_type is list or get_origin(image_type) is list
-    # The upstream shape selects the mode. A read-only sequence contract lets
-    # ml-pipes validate narrower element types such as list[str].
-    images = Sequence[ImageInput] if multiple else ImageInput
+    image_types = []
+    for member in _union_members(upstream):
+        tuple_args = get_args(member) if get_origin(member) is tuple else ()
+        image_types.extend(_union_members(tuple_args[0] if tuple_args else member))
+
+    lists = [image_type for image_type in image_types if image_type is list or get_origin(image_type) is list]
+    images: Any = ImageInput
+    output: Any = TaskOutput[prediction]
+    if lists:
+        # Sequence checks list element types covariantly. Keep the validated
+        # list annotations in a union so other sequence types can't match them.
+        grouped_images: Any = Sequence[ImageInput]
+        if len(image_types) > 1 and all(is_assignable(image_type, grouped_images) for image_type in lists):
+            grouped_images = Union[tuple(lists)]
+        grouped_output = TaskOutput[list[prediction]]
+        if len(lists) == len(image_types):
+            images, output = grouped_images, grouped_output
+        else:
+            images |= grouped_images
+            output |= grouped_output
+
     if settings is None:
         inputs = images
     else:
         override = tuple[images, settings]
         inputs = images | override if configured else override
-    return (inputs,), TaskOutput[list[prediction]] if multiple else TaskOutput[prediction]
+    return (inputs,), output
 
 
 def _text(value: str, name: str) -> str:
