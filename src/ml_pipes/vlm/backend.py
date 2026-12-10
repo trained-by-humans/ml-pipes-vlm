@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from decimal import Decimal
+from decimal import Decimal, DecimalException
 from typing import Literal
 
 from pydantic_ai import Agent, BinaryContent, ModelRetry, NativeOutput, PromptedOutput, StructuredDict, ToolOutput, messages
@@ -109,11 +109,13 @@ class PydanticAIBackend:
 
 def _usage(usage: RunUsage, responses: list[messages.ModelResponse]) -> Usage:
     reported_costs = [(response.provider_details or {}).get("cost") for response in responses]
-    reported_cost = (
-        sum((Decimal(str(cost)) for cost in reported_costs), Decimal(0))
-        if reported_costs and all(cost is not None for cost in reported_costs)
-        else None
-    )
+    reported_cost = None
+    if reported_costs and all(cost is not None for cost in reported_costs):
+        try:
+            total = sum((Decimal(str(cost)) for cost in reported_costs), Decimal(0))
+            reported_cost = total if total.is_finite() else None
+        except DecimalException:
+            reported_cost = None
     return Usage(
         input_tokens=usage.input_tokens,
         output_tokens=usage.output_tokens,

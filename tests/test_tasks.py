@@ -1205,6 +1205,33 @@ def test_partial_provider_cost_is_not_reported_as_a_total(image):
     assert usage.reported_cost is None and usage.estimated_cost is None
 
 
+@pytest.mark.parametrize("reported_cost", ["unavailable", "NaN"])
+@pytest.mark.parametrize(("last_reply", "expected_error"), [
+    ({"labels": ["clean"]}, None),
+    ({}, ResponseSchemaError),
+])
+def test_invalid_provider_cost_preserves_retry_outcome_and_usage(image, reported_cost, last_reply, expected_error):
+    backend, _ = backend_for(
+        AIResponse(parts=[TextPart('{"labels": ["unknown"]}')],
+                   usage=RequestUsage(input_tokens=10, output_tokens=2, cost=Decimal("0.001")),
+                   provider_details={"cost": reported_cost}),
+        AIResponse(parts=[TextPart(json.dumps(last_reply))],
+                   usage=RequestUsage(input_tokens=20, output_tokens=4, cost=Decimal("0.002")),
+                   provider_details={"cost": "0.002"}),
+        retries=1,
+    )
+    task = Classify(backend, ["clean"])
+    if expected_error is None:
+        output = task(image)
+        assert output.result.labels == ("clean",)
+        usage = output.usage
+    else:
+        with pytest.raises(expected_error, match="labels") as caught:
+            task(image)
+        usage = caught.value.usage
+    assert usage == Usage(input_tokens=30, output_tokens=6, requests=2, estimated_cost=Decimal("0.003"))
+
+
 def test_missing_usage_is_identified_and_unknown_cost_is_not_zero(image):
     backend, _ = backend_for(AIResponse(
         parts=[TextPart('{"labels": ["clean"]}')],
