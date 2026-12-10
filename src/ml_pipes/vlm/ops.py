@@ -209,6 +209,8 @@ class _Task:
         if not isinstance(response, ModelResponse):
             raise InvalidModelResponseError("The backend must return a ModelResponse")
         try:
+            if not isinstance(response.predictions, tuple):
+                raise ResponseSchemaError("The backend must return predictions as a tuple")
             if len(response.predictions) != len(payloads):
                 raise ResponseSchemaError("The backend must return one prediction per image")
             predictions = [

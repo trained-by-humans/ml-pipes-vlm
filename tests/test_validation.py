@@ -85,6 +85,19 @@ def test_classification_uses_dataset_labels_and_keeps_failures(tmp_path):
     assert all(value >= 0 for value in metrics.speed.values())
 
 
+def test_validation_continues_after_malformed_prediction_container(tmp_path):
+    dataset = load_local(classification_data(tmp_path, classes=("cat",), per_class=2))
+    responses = iter((
+        ModelResponse(predictions=None),
+        ModelResponse(predictions=({"labels": ["cat"]},)),
+    ))
+    task = Classify(lambda request: next(responses))
+    metrics = task.val(dataset=dataset, verbose=False)
+
+    assert metrics.results_dict == {"samples": 2, "failures": 1, "failure_rate": 0.5, "accuracy_top1": 0.5}
+    assert metrics.failures[0]["type"] == "ResponseSchemaError"
+
+
 def test_detection_counts_duplicates_wrong_classes_and_failed_images(tmp_path):
     data = detection_data(tmp_path, [
         "0 0.25 0.25 0.5 0.5\n1 0.75 0.75 0.5 0.5\n",

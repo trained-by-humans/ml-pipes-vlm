@@ -257,6 +257,7 @@ def test_custom_backends_can_accept_or_reject_multiple_images(image):
 
 
 @pytest.mark.parametrize(("predictions", "error"), [
+    (None, ResponseSchemaError),
     ((), ResponseSchemaError),
     (({"labels": ["unknown"]},), ResponseConstraintError),
     ((None,), ResponseSchemaError),
