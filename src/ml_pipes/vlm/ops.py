@@ -35,38 +35,6 @@ def _union_members(annotation: Any) -> tuple[Any, ...]:
     return get_args(annotation) if get_origin(annotation) in (Union, UnionType) else (annotation,)
 
 
-def _contract(
-    upstream: Any, prediction: Any, settings: Any = None, *, configured: bool = True,
-) -> tuple[tuple[Any, ...], Any]:
-    image_types = []
-    for member in _union_members(upstream):
-        tuple_args = get_args(member) if get_origin(member) is tuple else ()
-        image_types.extend(_union_members(tuple_args[0] if tuple_args else member))
-
-    lists = [image_type for image_type in image_types if image_type is list or get_origin(image_type) is list]
-    images: Any = ImageInput
-    output: Any = TaskOutput[prediction]
-    if lists:
-        # Sequence checks list element types covariantly. Keep the validated
-        # list annotations in a union so other sequence types can't match them.
-        grouped_images: Any = Sequence[ImageInput]
-        if len(image_types) > 1 and all(is_assignable(image_type, grouped_images) for image_type in lists):
-            grouped_images = Union[tuple(lists)]
-        grouped_output = TaskOutput[list[prediction]]
-        if len(lists) == len(image_types):
-            images, output = grouped_images, grouped_output
-        else:
-            images |= grouped_images
-            output |= grouped_output
-
-    if settings is None:
-        inputs = images
-    else:
-        override = tuple[images, settings]
-        inputs = images | override if configured else override
-    return (inputs,), output
-
-
 def _text(value: str, name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{name} must be a nonempty string")
@@ -254,6 +222,37 @@ class _Task:
             return TaskOutput(predictions, usage=response.usage)
         return TaskOutput(predictions[0], usage=response.usage)
 
+    def _contract(
+        self, upstream: Any, prediction: Any, settings: Any = None, *, configured: bool = True,
+    ) -> tuple[tuple[Any, ...], Any]:
+        image_types = []
+        for member in _union_members(upstream):
+            tuple_args = get_args(member) if get_origin(member) is tuple else ()
+            image_types.extend(_union_members(tuple_args[0] if tuple_args else member))
+
+        lists = [image_type for image_type in image_types if image_type is list or get_origin(image_type) is list]
+        images: Any = ImageInput
+        output: Any = TaskOutput[prediction]
+        if lists:
+            # Sequence checks list element types covariantly. Keep the validated
+            # list annotations in a union so other sequence types can't match them.
+            grouped_images: Any = Sequence[ImageInput]
+            if len(image_types) > 1 and all(is_assignable(image_type, grouped_images) for image_type in lists):
+                grouped_images = Union[tuple(lists)]
+            grouped_output = TaskOutput[list[prediction]]
+            if len(lists) == len(image_types):
+                images, output = grouped_images, grouped_output
+            else:
+                images |= grouped_images
+                output |= grouped_output
+
+        if settings is None:
+            inputs = images
+        else:
+            override = tuple[images, settings]
+            inputs = images | override if configured else override
+        return (inputs,), output
+
 
 def _classification_result(_image: ImagePayload, prediction: _Prediction) -> ClassificationPrediction:
     return ClassificationPrediction(labels=tuple(prediction["labels"]))
@@ -298,7 +297,9 @@ class Classify(_Task):
         upstream_annotation: Any,
         validation_error_type: type[Exception],
     ) -> tuple[tuple[Any, ...], Any]:
-        return _contract(upstream_annotation, ClassificationPrediction, LabelChoices, configured=self.labels is not None)
+        return self._contract(
+            upstream_annotation, ClassificationPrediction, LabelChoices, configured=self.labels is not None,
+        )
 
 
 @Operator
@@ -328,7 +329,7 @@ class ClassifyMultiLabel(_Task):
     def resolve_contract(
         self, upstream_annotation: Any, validation_error_type: type[Exception],
     ) -> tuple[tuple[Any, ...], Any]:
-        return _contract(upstream_annotation, ClassificationPrediction)
+        return self._contract(upstream_annotation, ClassificationPrediction)
 
 
 def _pixel_box(box: Mapping[str, float], image: ImagePayload) -> tuple[float, float, float, float]:
@@ -401,7 +402,9 @@ class Detect(_Task):
         upstream_annotation: Any,
         validation_error_type: type[Exception],
     ) -> tuple[tuple[Any, ...], Any]:
-        return _contract(upstream_annotation, DetectionPrediction, LabelChoices, configured=self.labels is not None)
+        return self._contract(
+            upstream_annotation, DetectionPrediction, LabelChoices, configured=self.labels is not None,
+        )
 
 
 @Operator
@@ -495,7 +498,7 @@ class Ground(_Task):
         upstream_annotation: Any,
         validation_error_type: type[Exception],
     ) -> tuple[tuple[Any, ...], Any]:
-        return _contract(upstream_annotation, GroundingPrediction, str, configured=self.target is not None)
+        return self._contract(upstream_annotation, GroundingPrediction, str, configured=self.target is not None)
 
 
 @Operator
@@ -547,7 +550,7 @@ class Attributes(_Task):
         upstream_annotation: Any,
         validation_error_type: type[Exception],
     ) -> tuple[tuple[Any, ...], Any]:
-        return _contract(
+        return self._contract(
             upstream_annotation, AttributesPrediction, AttributeChoices, configured=self.attributes is not None,
         )
 
@@ -582,7 +585,7 @@ class Describe(_Task):
     def resolve_contract(
         self, upstream_annotation: Any, validation_error_type: type[Exception],
     ) -> tuple[tuple[Any, ...], Any]:
-        return _contract(upstream_annotation, DescriptionPrediction)
+        return self._contract(upstream_annotation, DescriptionPrediction)
 
 
 @Operator
@@ -636,4 +639,4 @@ class Answer(_Task):
         upstream_annotation: Any,
         validation_error_type: type[Exception],
     ) -> tuple[tuple[Any, ...], Any]:
-        return _contract(upstream_annotation, AnswerPrediction, str, configured=self.question is not None)
+        return self._contract(upstream_annotation, AnswerPrediction, str, configured=self.question is not None)
