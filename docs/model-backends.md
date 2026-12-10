@@ -224,7 +224,8 @@ requests or explicitly process them as separate calls and aggregate their usage.
 
 `PydanticAIBackend` uses the prediction schema for a single image and builds a
 grouped response schema for multiple images. It assigns image IDs when building
-the prompt and uses them to restore input order.
+the prompt and uses them to restore input order. For grouped requests, reserve
+`image_id` for the backend.
 
 The task validates each prediction before converting it to a per-image value.
 It returns a `TaskOutput` with one prediction or an ordered list in `.result`

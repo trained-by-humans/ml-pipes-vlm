@@ -123,10 +123,12 @@ def batch_response_schema(
 ) -> tuple[Mapping[str, object], Callable[[object], Mapping[str, object]]]:
     """Build the schema and validator for a grouped model reply."""
     properties = item.schema["properties"]
+    if "image_id" in properties:
+        raise ValueError("'image_id' is reserved for grouped predictions")
     record = {
         "type": "object",
         "properties": {"image_id": {"type": "string", "enum": list(image_ids)}, **properties},
-        "required": ["image_id", *item.schema["required"]],
+        "required": ["image_id", *item.schema.get("required", ())],
         "additionalProperties": False,
     }
     schema = {

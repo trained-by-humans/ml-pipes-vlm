@@ -11,6 +11,7 @@ from typing import Union
 import cv2
 import numpy as np
 from PIL import Image
+from pydantic import BaseModel
 import pytest
 
 
@@ -32,6 +33,7 @@ from ml_pipes.vlm import (
     PydanticAIBackend, ResponseConstraintError, ResponseSchemaError, ResponseSyntaxError, TaskOutput, Usage,
 )
 from ml_pipes.vlm._images import ImageInput
+from ml_pipes.vlm._schemas import _spec
 from ml_pipes.vlm.ops import AttributeChoices, LabelChoices
 
 
@@ -280,6 +282,32 @@ def test_pydantic_backend_returns_one_response_in_input_order(image):
     assert single.predictions == ({"labels": ["clean"]},)
     assert grouped.predictions == ({"labels": ["clean"]}, {"labels": ["dirty"]})
     assert single.usage.requests == grouped.usage.requests == 1
+
+
+def test_pydantic_backend_groups_schema_without_required_fields(image):
+    class Prediction(BaseModel):
+        description: str | None = None
+
+    backend, _ = backend_for({"results": [
+        {"image_id": "im02", "description": "A cup."}, {"image_id": "im01"},
+    ]})
+    spec = _spec(Prediction)
+    assert "required" not in spec.schema
+    response = backend(ModelRequest((image, image), "Describe each image.", spec))
+    assert response.predictions == ({"description": None}, {"description": "A cup."})
+
+
+def test_pydantic_backend_reserves_image_id_only_for_grouped_predictions(image):
+    class Prediction(BaseModel):
+        image_id: str
+
+    backend, calls = backend_for({"image_id": "catalog-123"})
+    spec = _spec(Prediction)
+    single = backend(ModelRequest((image,), "Read the catalog ID.", spec))
+    assert single.predictions == ({"image_id": "catalog-123"},)
+    with pytest.raises(ValueError, match="image_id.*reserved"):
+        backend(ModelRequest((image, image), "Read each catalog ID.", spec))
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize("input_kind", ["str", "path", "array", "pil"])
