@@ -223,9 +223,14 @@ request. A single-image adapter uses the same contract and can reject larger
 requests or explicitly process them as separate calls and aggregate their usage.
 
 `PydanticAIBackend` uses the prediction schema for a single image and builds a
-grouped response schema for multiple images. It assigns image IDs when building
-the prompt and uses them to restore input order. For grouped requests, reserve
-`image_id` for the backend.
+grouped response schema for multiple images. It labels each image in the prompt
+and asks the model to copy that ID into its result. The backend uses the returned
+IDs to restore input order. Grouped requests support object
+schemas with named `properties`, dynamic keys described by `additionalProperties`,
+or both. For example, a schema from `RootModel[dict[str, str]]` can return
+different string-valued keys for each image. Reserve `image_id` for the backend.
+Top-level constraints such as `patternProperties` and `propertyNames` raise
+`ValueError` because adding the grouping field may change their meaning.
 
 The task validates each prediction before converting it to a per-image value.
 It returns a `TaskOutput` with one prediction or an ordered list in `.result`

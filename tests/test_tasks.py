@@ -11,7 +11,7 @@ from typing import Union
 import cv2
 import numpy as np
 from PIL import Image
-from pydantic import BaseModel
+from pydantic import BaseModel, RootModel
 import pytest
 
 
@@ -106,7 +106,9 @@ def test_multi_image_tasks_match_single_results_and_contracts(image, task, paylo
     assert [part.content for part in calls[3][0][0].parts] == [part.content for part in calls[0][0][0].parts]
     parts = [part.content for message in calls[2][0] for part in message.parts if isinstance(part, UserPromptPart)]
     assert len(parts) == 1
-    _, first_id, first_image, second_id, second_image = parts[0]
+    instruction, first_id, first_image, second_id, second_image = parts[0]
+    assert 'Set "image_id" to the ID shown immediately before the corresponding image.' in instruction
+    assert f'Include the task fields ({", ".join(payload)}) alongside "image_id".' in instruction
     assert (first_id, second_id) == ("Image im01:", "Image im02:")
     assert isinstance(first_image, BinaryContent) and isinstance(second_image, BinaryContent)
     assert first_image.data != second_image.data
@@ -296,6 +298,42 @@ def test_pydantic_backend_groups_schema_without_required_fields(image):
     assert "required" not in spec.schema
     response = backend(ModelRequest((image, image), "Describe each image.", spec))
     assert response.predictions == ({"description": None}, {"description": "A cup."})
+
+
+def test_pydantic_backend_preserves_dictionary_predictions_in_grouped_requests(image):
+    spec = _spec(RootModel[dict[str, str]])
+    backend, calls = backend_for(
+        {"color": "blue"},
+        {"results": [{"image_id": "im02", "material": "wood"}, {"image_id": "im01", "color": "blue"}]},
+        {"results": [{"image_id": "im01", "color": 3}, {"image_id": "im02", "material": "wood"}]},
+        output_mode="tool",
+    )
+    single = backend(ModelRequest((image,), "Read image metadata.", spec))
+    request = ModelRequest((image, image), "Read metadata for each image.", spec)
+    grouped = backend(request)
+
+    assert single.predictions == ({"color": "blue"},)
+    assert grouped.predictions == ({"color": "blue"}, {"material": "wood"})
+    messages, info = calls[1]
+    schema = info.output_tools[0].parameters_json_schema
+    row_schema = schema["properties"]["results"]["items"]
+    assert row_schema["required"] == ["image_id"]
+    assert row_schema["additionalProperties"] == {"type": "string"}
+    prompt = next(part.content for message in messages for part in message.parts if isinstance(part, UserPromptPart))
+    assert 'Set "image_id" to the ID shown immediately before the corresponding image.' in prompt[0]
+    assert 'Include the task fields alongside "image_id".' in prompt[0]
+
+    with pytest.raises(ResponseSchemaError, match="color"):
+        backend(request)
+
+
+def test_pydantic_backend_rejects_unsupported_grouped_schema_keywords(image):
+    backend, calls = backend_for({})
+    spec = Describe(backend)._spec
+    spec = replace(spec, schema={**spec.schema, "patternProperties": {"^attr_": {"type": "string"}}})
+    with pytest.raises(ValueError, match="Unsupported keywords in grouped prediction schema: patternProperties"):
+        backend(ModelRequest((image, image), "Describe each image.", spec))
+    assert not calls
 
 
 def test_pydantic_backend_reserves_image_id_only_for_grouped_predictions(image):

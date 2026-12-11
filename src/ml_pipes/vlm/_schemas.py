@@ -122,14 +122,25 @@ def batch_response_schema(
     item: PredictionSpec, image_ids: tuple[str, ...],
 ) -> tuple[Mapping[str, object], Callable[[object], Mapping[str, object]]]:
     """Build the schema and validator for a grouped model reply."""
-    properties = item.schema["properties"]
-    if "image_id" in properties:
+    if item.schema.get("type", "object") != "object":
+        raise ValueError("Grouped prediction schemas must describe an object")
+    supported = {
+        "type", "properties", "required", "additionalProperties", "$defs",
+        "title", "description", "default", "examples", "deprecated", "readOnly", "writeOnly", "$comment",
+    }
+    unsupported = item.schema.keys() - supported
+    if unsupported:
+        raise ValueError(f"Unsupported keywords in grouped prediction schema: {', '.join(sorted(unsupported))}")
+
+    properties = item.schema.get("properties", {})
+    required = item.schema.get("required", ())
+    if "image_id" in properties or "image_id" in required:
         raise ValueError("'image_id' is reserved for grouped predictions")
     record = {
         "type": "object",
         "properties": {"image_id": {"type": "string", "enum": list(image_ids)}, **properties},
-        "required": ["image_id", *item.schema.get("required", ())],
-        "additionalProperties": False,
+        "required": ["image_id", *required],
+        "additionalProperties": item.schema.get("additionalProperties", True),
     }
     schema = {
         "title": "ImagePredictions",

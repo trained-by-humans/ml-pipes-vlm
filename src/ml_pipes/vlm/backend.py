@@ -49,11 +49,13 @@ class PydanticAIBackend:
 
         ids = tuple(f"im{index:02d}" for index in range(1, len(images) + 1))
         schema, validate = batch_response_schema(spec, ids)
-        fields = ", ".join(spec.schema["properties"])
+        fields = ", ".join(spec.schema.get("properties", ()))
+        task_fields = f"the task fields ({fields})" if fields else "the task fields"
         instruction = request.instruction + (
             '\nApply the task to each image independently. Return a JSON object with one key, "results". '
-            'The value of "results" is an array of result objects. Use one object per image ID. '
-            f'Each object has "image_id" and these task fields at the same level: {fields}.'
+            'The value of "results" is an array with one object per image. '
+            'Set "image_id" to the ID shown immediately before the corresponding image. '
+            f'Include {task_fields} alongside "image_id".'
         )
         content: list[str | BinaryContent] = [instruction]
         for image_id, image in zip(ids, images, strict=True):
