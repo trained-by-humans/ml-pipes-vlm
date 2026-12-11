@@ -105,10 +105,10 @@ task = tasks.Attributes(
     context="Describe the chair in the image.",
 )
 
-result = task("chair.jpg")
+prediction = task("chair.jpg").result
 
-print(result.attributes)  # {'material': 'wood', 'condition': 'clean'}
-print(result.attributes["material"])  # wood
+print(prediction.attributes)  # {'material': 'wood', 'condition': 'clean'}
+print(prediction.attributes["material"])  # wood
 ```
 
 See the [task table](#why-vlm-tasks) for the full list and the

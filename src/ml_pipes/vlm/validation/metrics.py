@@ -7,7 +7,7 @@ from typing import Literal
 
 import numpy as np
 
-from ..types import AnswerResult, DescriptionResult, GroundingResult
+from ..types import AnswerPrediction, DescriptionPrediction, GroundingPrediction
 from ._caption import SCORER_METADATA as CAPTION_SCORER_METADATA, score_captions, validate_captions
 from ._caption_tokenizer import CaptionTokenizer, DEFAULT_TOKENIZER_VERSION
 from ._vqa import ANSWER_TYPES, SCORER_METADATA, score_answer, validate_targets
@@ -84,11 +84,11 @@ class DescribeMetrics(_RunMetrics):
             raise ValueError(f"Duplicate caption image path: {im_file}")
         return captions, image_file
 
-    def update(self, captions, prediction: DescriptionResult | None, *, image_id: int, im_file: str):
+    def update(self, captions, prediction: DescriptionPrediction | None, *, image_id: int, im_file: str):
         captions, image_file = self._validate_sample(captions, image_id, im_file)
         if prediction is not None:
-            if not isinstance(prediction, DescriptionResult):
-                raise TypeError("DescribeMetrics requires DescriptionResult outputs")
+            if not isinstance(prediction, DescriptionPrediction):
+                raise TypeError("DescribeMetrics requires DescriptionPrediction outputs")
             if not isinstance(prediction.description, str) or not prediction.description.strip():
                 raise ValueError("Description predictions require a nonempty string")
         self._candidates.append("" if prediction is None else prediction.description)
@@ -172,14 +172,14 @@ class AnswerMetrics(_RunMetrics):
         self.dataset_metadata: dict[str, object] = dict(SCORER_METADATA)
 
     def update(
-        self, answers: Sequence[str], prediction: AnswerResult | None, *,
+        self, answers: Sequence[str], prediction: AnswerPrediction | None, *,
         answer_type: str, question_type: str, im_file: str,
     ) -> None:
         validate_targets(answers, answer_type, question_type)
         score = 0.0
         if prediction is not None:
-            if not isinstance(prediction, AnswerResult):
-                raise TypeError("AnswerMetrics requires AnswerResult outputs")
+            if not isinstance(prediction, AnswerPrediction):
+                raise TypeError("AnswerMetrics requires AnswerPrediction outputs")
             if prediction.status == "answered":
                 if not isinstance(prediction.answer, str) or not prediction.answer.strip():
                     raise ValueError("Answered predictions require a nonempty string answer")
@@ -482,7 +482,7 @@ class GroundingMetrics(_RunMetrics):
         self.dataset_metadata: dict[str, object] = {}
 
     def update(
-        self, target: str, target_box, prediction: GroundingResult | None, im_file: str,
+        self, target: str, target_box, prediction: GroundingPrediction | None, im_file: str,
     ) -> None:
         index = self._ids[target]
         box = np.asarray(target_box, dtype=np.float64)
@@ -494,8 +494,8 @@ class GroundingMetrics(_RunMetrics):
         iou = 0.0
         point_hit = False
         if prediction is not None:
-            if not isinstance(prediction, GroundingResult):
-                raise TypeError("GroundingMetrics requires GroundingResult outputs")
+            if not isinstance(prediction, GroundingPrediction):
+                raise TypeError("GroundingMetrics requires GroundingPrediction outputs")
             if prediction.geometry != self.geometry:
                 raise ValueError("Grounding prediction geometry differs from metric geometry")
             locations = prediction.boxes if self.geometry == "box" else prediction.points

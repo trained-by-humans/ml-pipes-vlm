@@ -15,7 +15,7 @@ import pytest
 from ml_pipes.core import Pipeline
 from ml_pipes.vision import ImagePayload
 from ml_pipes.vlm import (
-    Ground, GroundingResult, InvalidModelResponseError,
+    Ground, GroundingPrediction, InvalidModelResponseError,
     ModelExecutionError, ModelResponse, PointInstance,
 )
 from ml_pipes.vlm.validation import GroundingMetrics, GroundingValidator
@@ -56,7 +56,7 @@ class Backend:
         self.calls.append(request)
         if isinstance(response, Exception):
             raise response
-        return ModelResponse(response)
+        return ModelResponse((response,))
 
 
 FOUND = {"boxes": [{"x1": .25, "y1": .25, "x2": .75, "y2": .75}]}
@@ -84,8 +84,8 @@ def test_point_grounding_outputs_pixels_and_preserves_target_state(default, sing
     pipeline = Pipeline([task])
     pipeline.validate(strict=True)
     expected = np.array([[60, 30], [90, 15]])[:count]
-    result = pipeline((image, "the dog"))
-    assert result == GroundingResult((), (120, 60), geometry="point", points=expected)
+    result = pipeline((image, "the dog")).result
+    assert result == GroundingPrediction((), (120, 60), geometry="point", points=expected)
     assert result.boxes.shape == (0, 4)
     np.testing.assert_array_equal(result.points, expected)
     assert result.instances == tuple(PointInstance(row) for row in expected)
@@ -94,10 +94,10 @@ def test_point_grounding_outputs_pixels_and_preserves_target_state(default, sing
     assert selection in backend.calls[0].instruction
     assert 'Target: "the dog"' in backend.calls[0].instruction
     assert "Choose the visible body." in backend.calls[0].instruction
-    schema = backend.calls[0].response_spec.schema
+    schema = backend.calls[0].prediction_spec.schema
     assert set(schema["properties"]) == fields
     if default is not None:
-        np.testing.assert_array_equal(task(image=image).points, expected)
+        np.testing.assert_array_equal(task(image=image).result.points, expected)
 
 
 @pytest.mark.parametrize("data", [
@@ -134,7 +134,7 @@ def test_ground_rejects_unsupported_geometry(geometry):
 ])
 def test_point_metrics_use_inclusive_target_box_containment(xy, expected):
     metrics = GroundingMetrics(["animal"], geometry="point")
-    metrics.update("animal", [30, 15, 90, 45], GroundingResult(
+    metrics.update("animal", [30, 15, 90, 45], GroundingPrediction(
         (), (120, 60), geometry="point", points=[xy],
     ), "image.png")
     assert metrics.results_dict == {
@@ -145,10 +145,10 @@ def test_point_metrics_use_inclusive_target_box_containment(xy, expected):
 
 
 @pytest.mark.parametrize("geometry,prediction", [
-    ("point", GroundingResult([[0, 0, 1, 1]], (120, 60))),
-    ("point", GroundingResult((), (120, 60), "point", [[float("nan"), 30]])),
-    ("point", GroundingResult((), (120, 60), "point", [[60, 30], [121, 30]])),
-    ("box", GroundingResult([[30, 15, 90, 45], [0, 0, 0, 1]], (120, 60))),
+    ("point", GroundingPrediction([[0, 0, 1, 1]], (120, 60))),
+    ("point", GroundingPrediction((), (120, 60), "point", [[float("nan"), 30]])),
+    ("point", GroundingPrediction((), (120, 60), "point", [[60, 30], [121, 30]])),
+    ("box", GroundingPrediction([[30, 15, 90, 45], [0, 0, 0, 1]], (120, 60))),
 ])
 def test_grounding_metrics_reject_invalid_members_and_geometry(geometry, prediction):
     metrics = GroundingMetrics(["animal"], geometry=geometry)
@@ -161,7 +161,7 @@ def test_grounding_metrics_reject_invalid_members_and_geometry(geometry, predict
 @pytest.mark.parametrize("geometry", ["box", "point"])
 def test_grounding_result_requires_only_the_selected_geometry(geometry):
     with pytest.raises(ValueError, match="selected geometry"):
-        GroundingResult([[0, 0, 1, 1]], (120, 60), geometry, [[60, 30]])
+        GroundingPrediction([[0, 0, 1, 1]], (120, 60), geometry, [[60, 30]])
 
 
 @pytest.mark.parametrize("geometry,response,target_box,metric", [
@@ -172,7 +172,7 @@ def test_grounding_result_requires_only_the_selected_geometry(geometry):
 ])
 def test_grounding_preserves_fractional_metric_boundaries(geometry, response, target_box, metric):
     image = ImagePayload(np.zeros((10, 100, 3), np.uint8))
-    result = Ground(Backend(response), "animal", geometry=geometry)(image)
+    result = Ground(Backend(response), "animal", geometry=geometry)(image).result
     metrics = GroundingMetrics(["animal"], geometry=geometry)
     metrics.update("animal", target_box, result, "image.png")
     assert metrics.results_dict[metric] == 1
@@ -271,9 +271,9 @@ def test_box_validation_counts_matches_and_failures_in_score_denominators(tmp_pa
 @pytest.mark.parametrize("overlap", [0, .5, .75, .9, 1])
 def test_grounding_uses_ordinary_iou_and_inclusive_thresholds(overlap):
     metrics = GroundingMetrics(["animal"])
-    prediction = GroundingResult([[0, 0, overlap * 100, 10]], (100, 10))
+    prediction = GroundingPrediction([[0, 0, overlap * 100, 10]], (100, 10))
     if overlap == 0:
-        prediction = GroundingResult([[101, 0, 110, 10]], (120, 10))
+        prediction = GroundingPrediction([[101, 0, 110, 10]], (120, 10))
     metrics.update("animal", [0, 0, 100, 10], prediction, "same.png")
     assert metrics.mean_iou == pytest.approx(overlap)
     for threshold in metrics.thresholds:
@@ -405,7 +405,7 @@ def test_ground_pipeline_with_declared_tuple_input():
     contract = pipeline.validate(pipeline_input_type=tuple[ImagePayload, str], strict=True)
     assert contract.input_type == tuple[ImagePayload, str]
     image = ImagePayload(np.zeros((60, 120, 3), np.uint8))
-    np.testing.assert_array_equal(pipeline((image, "the animal")).boxes, [[30, 15, 90, 45]])
+    np.testing.assert_array_equal(pipeline((image, "the animal")).result.boxes, [[30, 15, 90, 45]])
 
 
 def test_grounding_example_defaults_to_neutral_context_and_reports_settings(tmp_path, monkeypatch, capsys):
@@ -493,7 +493,7 @@ class BlockOptional(importlib.abc.MetaPathFinder):
             raise ImportError('blocked optional dependency: ' + fullname)
 sys.meta_path.insert(0, BlockOptional())
 from ml_pipes.vlm import Ground, ModelResponse
-task = Ground(lambda request: ModelResponse({'boxes': []}))
+task = Ground(lambda request: ModelResponse(({'boxes': []},)))
 import cv2
 from types import SimpleNamespace
 import json

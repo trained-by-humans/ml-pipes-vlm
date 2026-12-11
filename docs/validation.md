@@ -446,7 +446,9 @@ the run before inference for that row. Column renaming, image formatting,
 cropping, and annotation conversion belong in loaders or HF transforms.
 
 Extend a concrete validator to change prediction or scoring rules, or use
-`BaseValidator` for another evaluation contract. Custom validator classes receive
+`BaseValidator` for another evaluation contract. When overriding
+`predict_sample`, return the per-image prediction from the task output's
+`.result`. Custom validator classes receive
 `task`, `dataset`, and the validation options through
 `task.val(dataset=dataset, validator=MyValidator)`.
 

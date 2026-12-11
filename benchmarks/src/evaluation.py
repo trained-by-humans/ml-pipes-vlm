@@ -43,16 +43,18 @@ class RecordingBackend:
         self.attempted_requests = 0
 
     def __call__(self, request):
+        if len(request.images) != 1:
+            raise ValueError("Benchmark recording requires one image per request")
         model = self.backend.model
         before = len(model.generations)
         attempts_before = model.attempted_requests
         started = perf_counter()
         record = {"index": self.index, "instruction": request.instruction,
-                  "response_schema": request.response_spec.schema}
+                  "response_schema": request.prediction_spec.schema}
         self.index += 1
         try:
             response = self.backend(request)
-            record["prediction"] = response.data
+            record["prediction"], = response.predictions
             return response
         except Exception as exc:
             record["error"] = {"type": type(exc).__name__, "message": str(exc)}
@@ -129,8 +131,10 @@ class ReplayBackend:
         self.records = iter(records)
 
     def __call__(self, request):
+        if len(request.images) != 1:
+            raise ValueError("Benchmark replay requires one image per request")
         record = next(self.records)
-        if encoded(request.response_spec.schema) != encoded(record["response_schema"]) or request.instruction != record["instruction"]:
+        if encoded(request.prediction_spec.schema) != encoded(record["response_schema"]) or request.instruction != record["instruction"]:
             raise ValueError("Replay task instructions/schema differ from the baseline")
         if "error" in record:
             kind = {"ModelExecutionError": vlm.ModelExecutionError,
@@ -141,7 +145,7 @@ class ReplayBackend:
                     "ResponseContentError": vlm.ResponseConstraintError,
                     "ResponseConstraintError": vlm.ResponseConstraintError}[record["error"]["type"]]
             raise kind(record["error"]["message"])
-        return vlm.ModelResponse(data=record["prediction"])
+        return vlm.ModelResponse((record["prediction"],))
 
 
 def task_settings(task_name):
