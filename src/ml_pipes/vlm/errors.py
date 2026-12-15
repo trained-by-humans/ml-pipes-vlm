@@ -1,4 +1,10 @@
 """Errors independent of any model execution framework."""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .types import Usage
 
 __all__ = [
     "InvalidModelResponseError", "ResponseSyntaxError", "ResponseSchemaError",
@@ -8,6 +14,8 @@ __all__ = [
 
 class InvalidModelResponseError(ValueError):
     """The model response failed parsing or the task's output contract."""
+
+    usage: Usage | None = None
 
 
 class ResponseSyntaxError(InvalidModelResponseError):
@@ -24,3 +32,5 @@ class ResponseConstraintError(InvalidModelResponseError):
 
 class ModelExecutionError(RuntimeError):
     """Model execution failed; the underlying exception is preserved as cause."""
+
+    usage: Usage | None = None

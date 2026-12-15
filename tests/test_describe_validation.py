@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 import pytest
 
-from ml_pipes.vlm import Describe, DescriptionResult, ModelExecutionError, ModelResponse
+from ml_pipes.vlm import Describe, DescriptionPrediction, ModelExecutionError, ModelResponse
 from ml_pipes.vlm.validation import DescribeMetrics, DescribeValidator, ClassificationMetrics, DetectionMetrics, GroundingMetrics
 from ml_pipes.vlm.validation import default_datasets as constants
 from ml_pipes.vlm.validation._caption import score_captions
@@ -61,7 +61,7 @@ class Backend:
         self.calls.append(request)
         if isinstance(response, Exception):
             raise response
-        return ModelResponse(response)
+        return ModelResponse((response,))
 
 
 @pytest.fixture
@@ -97,7 +97,7 @@ def test_metrics_finalize_once_and_use_all_reference_images_in_idf(tokenizer):
     case = next(case for case in FIXTURE["cases"] if case["name"] == "failure_retains_reference")
     metrics = DescribeMetrics()
     for image_id, (candidate, refs) in enumerate(zip(case["candidates"], case["references"])):
-        metrics.update(refs, DescriptionResult(candidate) if candidate else None, image_id=image_id, im_file=f"{image_id}.jpg")
+        metrics.update(refs, DescriptionPrediction(candidate) if candidate else None, image_id=image_id, im_file=f"{image_id}.jpg")
     assert not tokenizer and metrics.names == ()
     metrics.finalize()
     assert len(tokenizer) == 1 and tokenizer[0][1] == ""
@@ -113,13 +113,13 @@ def test_metrics_finalize_once_and_use_all_reference_images_in_idf(tokenizer):
 
 def test_one_image_idf_is_zero_with_diagnostic(tokenizer):
     metrics = DescribeMetrics()
-    metrics.update(["a cat sits on a mat"], DescriptionResult("a cat sits on a mat"), image_id=3, im_file="3.jpg")
+    metrics.update(["a cat sits on a mat"], DescriptionPrediction("a cat sits on a mat"), image_id=3, im_file="3.jpg")
     assert metrics.cider == 0 and metrics.bleu_4 == pytest.approx(1)
     assert metrics.dataset_metadata["degenerate_idf"] is True
     assert "zero IDF" in metrics.dataset_metadata["idf_diagnostic"]
 
 
-@pytest.mark.parametrize("prediction", ["a cat", DescriptionResult(""), DescriptionResult(None)])
+@pytest.mark.parametrize("prediction", ["a cat", DescriptionPrediction(""), DescriptionPrediction(None)])
 def test_invalid_description_outputs_do_not_change_metrics(tokenizer, prediction):
     metrics = DescribeMetrics()
     with pytest.raises((ValueError, TypeError)):

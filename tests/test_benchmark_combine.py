@@ -64,7 +64,7 @@ def consecutive_runs(tmp_path, request):
                                   output_reasoning_tokens=0, unmeasured_requests=0,
                                   estimated_cost_usd="0.01", estimated_cost_source="test")
             row = {"index": len(rows), "instruction": request.instruction,
-                   "response_schema": request.response_spec.schema, "generations": [generation],
+                   "response_schema": request.prediction_spec.schema, "generations": [generation],
                    "elapsed_seconds": 1 + index * 3}
             if backend_name == "bedrock":
                 row["attempted_requests"] = 1
@@ -73,7 +73,7 @@ def consecutive_runs(tmp_path, request):
                 row["error"] = {"type": "ResponseSyntaxError", "message": "not JSON"}
                 raise ResponseSyntaxError("not JSON")
             row["prediction"] = {"labels": ["cat"]}
-            return ModelResponse(data=row["prediction"])
+            return ModelResponse((row["prediction"],))
 
         metrics = evaluate("classify", backend, data, tmp_path / "cache")
         (source / "classify.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))

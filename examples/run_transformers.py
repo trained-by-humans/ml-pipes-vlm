@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
 import json
 from pathlib import Path
 import sys
@@ -12,7 +11,7 @@ from ml_pipes.core import Pipeline
 from ml_pipes.vision import Decode, LoadFile
 from ml_pipes.vlm import PydanticAIBackend, TransformersModel
 
-from examples.run_bedrock import DEFAULT_CONFIG, TASKS, build_pipelines, json_default
+from examples.run_bedrock import DEFAULT_CONFIG, TASKS, build_pipelines, json_default, prediction_record
 
 
 def create_backend(args: argparse.Namespace) -> PydanticAIBackend:
@@ -90,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Running {name}...", file=sys.stderr, flush=True)
         started = perf_counter()
         try:
-            result = {"prediction": asdict(pipeline(image))}
+            result = {"prediction": prediction_record(pipeline(image))}
         except Exception as exc:
             failed = True
             result = {"error": error_details(exc)}

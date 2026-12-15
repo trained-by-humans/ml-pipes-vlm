@@ -1,16 +1,46 @@
 """Bedrock benchmark usage accounting through the real parser, without AWS calls."""
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 
 import boto3
 import numpy as np
 import pytest
+from PIL import Image
 
 from botocore.stub import Stubber
 from pydantic_ai.providers.bedrock import BedrockProvider
 
 from benchmarks.src.run_bedrock import InfrastructureCheckedBackend, RecordingBedrockModel, build_model, inference_target, output_mode, priced_usage, remaining_tasks, usage_summary
 from ml_pipes.vlm import Classify, Ground, InvalidModelResponseError, PydanticAIBackend, ResponseConstraintError
+
+
+def test_multi_image_bedrock_sends_ordered_attachments_in_one_converse_request():
+    client = boto3.client("bedrock-runtime", region_name="ap-northeast-1",
+                          aws_access_key_id="test", aws_secret_access_key="test")
+    requests = []
+    client.meta.events.register("before-parameter-build.bedrock-runtime.Converse",
+                                lambda params, **kwargs: requests.append(params))
+    reply = {"results": [{"image_id": "im02", "labels": ["dog"]}, {"image_id": "im01", "labels": ["cat"]}]}
+    stubber = Stubber(client)
+    stubber.add_response("converse", {
+        "output": {"message": {"role": "assistant", "content": [{"text": json.dumps(reply)}]}},
+        "stopReason": "end_turn", "usage": {"inputTokens": 100, "outputTokens": 50, "totalTokens": 150},
+        "metrics": {"latencyMs": 5},
+    })
+    model = build_model({"temperature": 0, "max_new_tokens": 4096}, client, "qwen.qwen3-vl-235b-a22b")
+    task = Classify(PydanticAIBackend(model), labels=["cat", "dog"])
+    with stubber:
+        batch = task([np.zeros((2, 3, 3), dtype=np.uint8), np.zeros((4, 5, 3), dtype=np.uint8)])
+    assert [result.labels for result in batch.result] == [("cat",), ("dog",)]
+    assert batch.usage.total_tokens == 150
+    request, = requests
+    message, = request["messages"]
+    instruction, first_id, first_image, second_id, second_image = message["content"]
+    assert "Classify the image" in instruction["text"]
+    assert [first_id["text"], second_id["text"]] == ["Image im01:", "Image im02:"]
+    for block, size in [(first_image, (3, 2)), (second_image, (5, 4))]:
+        with Image.open(BytesIO(block["image"]["source"]["bytes"])) as picture:
+            assert picture.size == size
 
 
 @pytest.mark.parametrize("model_id, temperature", [
@@ -43,7 +73,7 @@ def test_bedrock_benchmark_counts_invalid_output_and_preserves_prompt_schema(mod
     with stubber:
         with pytest.raises(InvalidModelResponseError):
             task(image)
-        assert task(image).labels == ("cat",)
+        assert task(image).result.labels == ("cat",)
     records = [json.loads(line) for line in stream.getvalue().splitlines()]
     assert records[0]["generations"][0]["raw_text"] == "not JSON"
     usage = usage_summary(model.generations, backend.index)
@@ -89,7 +119,7 @@ def test_native_benchmark_sends_schema_and_keeps_original_value_validation(geome
     backend = InfrastructureCheckedBackend(PydanticAIBackend(model, output_mode="native", retries=0), stream)
     task = Ground(backend, target="the cat", geometry=geometry, single_target=False)
     with stubber:
-        assert len(getattr(task(np.zeros((2, 3, 3), dtype=np.uint8)), field)) == 2
+        assert len(getattr(task(np.zeros((2, 3, 3), dtype=np.uint8)).result, field)) == 2
         with pytest.raises(ResponseConstraintError, match=rf"{field}\.1"):
             task(np.zeros((2, 3, 3), dtype=np.uint8))
     calls = [json.loads(line) for line in stream.getvalue().splitlines()]
@@ -128,7 +158,7 @@ def test_bedrock_benchmark_passes_adaptive_thinking_without_temperature():
                         client, "global.anthropic.claude-fable-5-2")
     backend = InfrastructureCheckedBackend(PydanticAIBackend(model, retries=0), StringIO())
     with stubber:
-        assert Classify(backend, labels=["cat"])(np.zeros((2, 3, 3), dtype=np.uint8)).labels == ("cat",)
+        assert Classify(backend, labels=["cat"])(np.zeros((2, 3, 3), dtype=np.uint8)).result.labels == ("cat",)
     request, = requests
     assert request["inferenceConfig"] == {"maxTokens": 4096}
     assert request["additionalModelRequestFields"]["thinking"] == {"type": "adaptive"}
@@ -178,7 +208,7 @@ def test_bedrock_correction_requests_include_all_usage_and_history(succeeds):
     with stubber:
         task = Classify(backend, labels=["cat"])
         if succeeds:
-            assert task(np.zeros((2, 3, 3), dtype=np.uint8)).labels == ("cat",)
+            assert task(np.zeros((2, 3, 3), dtype=np.uint8)).result.labels == ("cat",)
         else:
             with pytest.raises(InvalidModelResponseError):
                 task(np.zeros((2, 3, 3), dtype=np.uint8))

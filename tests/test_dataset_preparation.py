@@ -195,7 +195,7 @@ def test_caltech256_maps_all_numeric_categories_and_partitions_clutter(tmp_path,
     assert val.info.homepage == "https://doi.org/10.22002/D1.20087"
     assert "caltech256-v1:split:1234:" in val.info.description
     assert http[1] == [constants.CALTECH256_URL]
-    task = Classify(lambda request: ModelResponse({"labels": ["object-207"]}))
+    task = Classify(lambda request: ModelResponse(({"labels": ["object-207"]},)))
     metrics = task.val(dataset=val, verbose=False)
     assert metrics.top1 == pytest.approx(1 / 3) and metrics.names == tuple(names)
 
@@ -258,7 +258,7 @@ def test_coco_builder_direct_use_shares_loader_cache(tmp_path, http, monkeypatch
     assert dataset[0]["objects"]["bbox"] == [[30, 15, 90, 45]]
     monkeypatch.setattr(hf.DownloadManager, "download", lambda *args, **kwargs: pytest.fail("Must reuse Arrow cache"))
     assert load_coco128(max_samples=2, cache_dir=tmp_path)._fingerprint == dataset._fingerprint
-    metrics = Detect(lambda request: ModelResponse({"detections": []})).val(dataset=dataset, verbose=False)
+    metrics = Detect(lambda request: ModelResponse(({"detections": []},))).val(dataset=dataset, verbose=False)
     assert metrics.seen == 2
 
 
@@ -327,7 +327,7 @@ def test_exported_grounding_dataset_keeps_images_when_source_cache_is_removed(tm
     restored = hf.load_from_disk(destination)
     assert restored.features['label'].names == ['cat']
     np.testing.assert_array_equal(restored[0]['image'], expected)
-    metrics = Ground(lambda request: ModelResponse({'boxes': []})).val(dataset=restored, verbose=False)
+    metrics = Ground(lambda request: ModelResponse(({'boxes': []},))).val(dataset=restored, verbose=False)
     assert metrics.failure_rate == 0
     assert metrics.seen == 1 and metrics.dataset_metadata['dataset_name'] == 'refcocog'
 
@@ -367,7 +367,7 @@ def test_ground_val_loads_default_hf_dataset_and_reports_evaluated_counts(tmp_pa
     response = {'points': [{'x': .5, 'y': .5}]} if geometry == 'point' else {
         'boxes': [{'x1': .25, 'y1': .25, 'x2': .75, 'y2': .75}],
     }
-    metrics = Ground(lambda request: ModelResponse(response), geometry=geometry).val(max_samples=2, cache_dir=tmp_path, verbose=False)
+    metrics = Ground(lambda request: ModelResponse((response,)), geometry=geometry).val(max_samples=2, cache_dir=tmp_path, verbose=False)
     assert metrics.seen == 2 and metrics.unique_images == 1
     assert metrics.dataset_metadata['dataset_name'] == 'refcocog'
     assert metrics.dataset_counts == {'evaluated_samples': 2, 'evaluated_expressions': 2, 'evaluated_images': 1}
@@ -378,7 +378,7 @@ def test_ground_val_loads_default_hf_dataset_and_reports_evaluated_counts(tmp_pa
 def test_classification_default_uses_caltech_and_complete_vocabulary(tmp_path, http, monkeypatch):
     caltech_source(http, monkeypatch)
     monkeypatch.setattr(validation, 'load_cifar10', lambda **kwargs: pytest.fail('Unexpected CIFAR loading'))
-    task = Classify(lambda request: ModelResponse({'labels': ['accordion']}), ['musical instrument'])
+    task = Classify(lambda request: ModelResponse(({'labels': ['accordion']},)), ['musical instrument'])
     metrics = task.val(max_samples=3, cache_dir=tmp_path, verbose=False)
     assert metrics.top1 == pytest.approx(2 / 3) and metrics.names == constants.CALTECH101_NAMES
     assert metrics.dataset_metadata['dataset_name'] == 'caltech101'
@@ -404,7 +404,7 @@ def test_task_val_loads_dataset_before_constructing_validator(tmp_path, http, mo
             events.append('setup')
 
     monkeypatch.setattr(validation, 'load_caltech101', record_loading)
-    task = Classify(lambda request: ModelResponse({'labels': ['accordion']}))
+    task = Classify(lambda request: ModelResponse(({'labels': ['accordion']},)))
     assert task.val(validator=RecordingValidator, max_samples=1, cache_dir=tmp_path, verbose=False).top1 == 1
     assert events == ['load', 'construct', 'setup']
 
@@ -418,7 +418,7 @@ def test_runner_classification_selects_named_source(tmp_path, http, cifar, monke
     else:
         caltech_source(http, monkeypatch)
     label = {'cifar10': 'dog', 'caltech256': 'object-207'}.get(source, 'accordion')
-    monkeypatch.setattr(run_validation, 'create_backend', lambda args: lambda request: ModelResponse({'labels': [label]}))
+    monkeypatch.setattr(run_validation, 'create_backend', lambda args: lambda request: ModelResponse(({'labels': [label]},)))
     args = ['--task', 'classify', '--model', 'test', '--max-samples', '1', '--cache-dir', str(tmp_path)]
     if source is not None:
         args += ['--data', source]
@@ -453,7 +453,7 @@ def test_runner_grounding_default_builds_hf_dataset_and_saves_report(tmp_path, h
 
     ground_source(http)
     response = {'boxes': [{'x1': .25, 'y1': .25, 'x2': .75, 'y2': .75}]}
-    monkeypatch.setattr(run_validation, 'create_backend', lambda args: lambda request: ModelResponse(response))
+    monkeypatch.setattr(run_validation, 'create_backend', lambda args: lambda request: ModelResponse((response,)))
     output = tmp_path / 'report.json'
     assert run_validation.main(['--task', 'ground', '--model', 'test', '--max-samples', '2', '--cache-dir', str(tmp_path), '--output', str(output)]) == 0
     report = json.loads(capsys.readouterr().out)

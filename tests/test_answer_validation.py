@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 import pytest
 
-from ml_pipes.vlm import Answer, AnswerResult, ModelExecutionError, ModelResponse
+from ml_pipes.vlm import Answer, AnswerPrediction, ModelExecutionError, ModelResponse
 from ml_pipes.vlm.validation import AnswerMetrics, AnswerValidator
 from ml_pipes.vlm.validation import default_datasets as constants
 from ml_pipes.vlm.validation._vqa import normalize_answer, score_answer
@@ -60,7 +60,7 @@ class Backend:
         self.calls.append(request)
         if isinstance(response, Exception):
             raise response
-        return ModelResponse(response)
+        return ModelResponse((response,))
 
 
 # Expected strings obtained using process_punctuation then process_digit_article
@@ -99,9 +99,9 @@ def test_both_sides_are_always_normalized_without_answer_extraction():
 def test_metrics_weight_questions_and_report_both_groupings():
     metrics = AnswerMetrics()
     for answers, prediction, kind, question_type, image in [
-        (["no"] * 10, AnswerResult("answered", "NO!"), "yes/no", "is it", "a.jpg"),
-        (["2"] * 2 + ["3"] * 8, AnswerResult("answered", "two"), "number", "how many", "a.jpg"),
-        (["0"] * 10, AnswerResult("unanswerable", None), "number", "how many", "b.jpg"),
+        (["no"] * 10, AnswerPrediction("answered", "NO!"), "yes/no", "is it", "a.jpg"),
+        (["2"] * 2 + ["3"] * 8, AnswerPrediction("answered", "two"), "number", "how many", "a.jpg"),
+        (["0"] * 10, AnswerPrediction("unanswerable", None), "number", "how many", "b.jpg"),
     ]:
         metrics.update(answers, prediction, answer_type=kind, question_type=question_type, im_file=image)
     assert metrics.vqa_accuracy == pytest.approx(1.6 / 3)
@@ -121,8 +121,8 @@ def test_metrics_weight_questions_and_report_both_groupings():
 
 
 @pytest.mark.parametrize("prediction", [
-    "blue", AnswerResult("answered", ""), AnswerResult("answered", None),
-    AnswerResult("unanswerable", "no"), AnswerResult("missing", None),
+    "blue", AnswerPrediction("answered", ""), AnswerPrediction("answered", None),
+    AnswerPrediction("unanswerable", "no"), AnswerPrediction("missing", None),
 ])
 def test_metrics_reject_invalid_results_without_changing_counts(prediction):
     metrics = AnswerMetrics()
@@ -197,7 +197,7 @@ def test_validator_preserves_questions_context_schema_and_gold_isolation(tmp_pat
         assert not any(secret in call.instruction for secret in (
             "DEFAULT_QUESTION", "GOLD_ANSWER_SECRET", "QUESTION_TYPE_SECRET", "MULTIPLE_CHOICE_SECRET",
         ))
-        assert call.response_spec is original_spec
+        assert call.prediction_spec is original_spec
     assert metrics.seen == 3 and metrics.unique_images == 2
     assert set(metrics.speed) == {"load", "inference", "metrics"}
     assert metrics.elapsed_seconds > 0

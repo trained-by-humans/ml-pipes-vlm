@@ -9,9 +9,9 @@ from pydantic_ai.models.function import FunctionModel
 from ml_pipes.core import Pipeline
 from ml_pipes.vision import ImagePayload
 from ml_pipes.vlm import (
-    Answer, AnswerResult, AttributePredictionResult, Attributes, ClassificationResult,
-    Classify, ClassifyMultiLabel, Describe, DescriptionResult, Detect, DetectionResult, Ground,
-    GroundingResult, PydanticAIBackend,
+    Answer, AnswerPrediction, Attributes, AttributesPrediction, ClassificationPrediction,
+    Classify, ClassifyMultiLabel, Describe, DescriptionPrediction, Detect, DetectionPrediction, Ground,
+    GroundingPrediction, PydanticAIBackend,
 )
 
 
@@ -49,18 +49,18 @@ def test_tasks_with_synthetic_responses() -> None:
         Answer(backend, "What color is the window?"),
     ]
     expected = [
-        ClassificationResult(("clean",)),
-        ClassificationResult(("scratched", "stained")),
-        DetectionResult([[20, 20, 160, 90]], ("window",), image_size=(200, 100)),
-        GroundingResult([[20, 20, 80, 90], [100, 20, 160, 90]], image_size=(200, 100)),
-        AttributePredictionResult({"condition": "healthy", "color": "blue"}),
-        DescriptionResult("A blue window."),
-        AnswerResult("answered", "blue"),
+        ClassificationPrediction(("clean",)),
+        ClassificationPrediction(("scratched", "stained")),
+        DetectionPrediction([[20, 20, 160, 90]], ("window",), image_size=(200, 100)),
+        GroundingPrediction([[20, 20, 80, 90], [100, 20, 160, 90]], image_size=(200, 100)),
+        AttributesPrediction({"condition": "healthy", "color": "blue"}),
+        DescriptionPrediction("A blue window."),
+        AnswerPrediction("answered", "blue"),
     ]
     for operator, result in zip(operators, expected, strict=True):
         pipeline = Pipeline([operator])
         pipeline.validate(strict=True)
-        assert pipeline(image) == result
+        assert pipeline(image).result == result
 
 
 if __name__ == "__main__":

@@ -13,8 +13,8 @@ Pass a local image path directly:
 from ml_pipes.vlm import Classify
 
 task = Classify(backend, labels=["indoor", "outdoor"])
-result = task("image.jpg")
-print(result.labels)
+output = task("image.jpg")
+print(output.result.labels)
 ```
 
 `pathlib.Path` works too. Paths are loaded and decoded to BGR images;
@@ -25,7 +25,30 @@ PIL images are converted to RGB automatically.
 
 Payloads must contain nonempty uint8 arrays: HWC RGB/BGR with three channels,
 or HW GRAY. Convert normalized floats, CHW arrays, or alpha images before
-calling a task. Each call handles one image.
+calling a task.
+
+### Multiple images in one request
+
+Pass a nonempty list to send separate attachments with one shared instruction.
+Use a model route that supports multiple images and the configured output mode.
+
+```python
+from ml_pipes.vlm import Ground
+
+ground = Ground(backend, target="the red cup", geometry="point", single_target=True)
+output = ground(["first.jpg", "second.jpg"])
+first, second = output.result  # In input order
+print(first.points, second.points)
+```
+
+For tasks that accept a call-time override, put the image list and the shared
+override in the same tuple used for single-image calls.
+
+Each call returns a `TaskOutput`. Its `.result` is a prediction for a single
+image or a list of predictions for a list of images. A list of one sends
+the same model request as a scalar image and returns a one-item prediction
+list. A malformed reply or an invalid image ID fails the shared call after any
+configured correction attempts.
 
 ## Labels, descriptions, and context
 
@@ -46,15 +69,21 @@ task = Classify(
 relationship to expression-based grounding, see
 [Detection vs grounding](design.md#detection-vs-grounding).
 
-Supply `Classify` and `Detect` labels at construction or with each call:
+Set `Classify` and `Detect` labels at construction and override them for
+individual calls:
 
 ```python
-task = Classify(backend)
-result = task(("image.jpg", ["indoor", "outdoor"]))
+task = Classify(backend, labels=["indoor", "outdoor", "mixed"])
+output = task("image.jpg")
+print(output.result.labels)
+
+output = task(("image.jpg", ["indoor", "outdoor"]))
+print(output.result.labels)
 ```
 
 Per-call labels replace the defaults for that request without changing stored
-labels or context. [Validation](validation.md) uses dataset labels.
+labels or context. If you omit the default labels, supply them with every call.
+[Validation](validation.md) uses dataset labels.
 
 ## Grounding targets and geometry
 
@@ -64,17 +93,14 @@ Set a default target, then override it for individual requests:
 from ml_pipes.vlm import Ground
 
 task = Ground(backend, target="the leftmost cat")
-boxes = task("image.jpg").boxes
-boxes = task(("image.jpg", "the rightmost cat")).boxes
+output = task("image.jpg")
+print(output.result.boxes)
+
+output = task(("image.jpg", "the rightmost cat"))
+print(output.result.boxes)
 ```
 
-Or omit the default and supply a target with every call:
-
-```python
-task = Ground(backend)
-result = task(("image.jpg", "the leftmost cat"))
-```
-
+If you omit the default target, supply `(image, target)` with every call.
 Tuple targets must be nonempty strings, even when a default exists. Overrides
 do not change the stored target or context. Missing or invalid targets raise
 `ValueError` before inference.
@@ -83,7 +109,8 @@ Use `geometry="point"` for one interior point per match:
 
 ```python
 task = Ground(backend, target="the leftmost cat", geometry="point")
-points = task("image.jpg").points
+output = task("image.jpg")
+print(output.result.points)
 ```
 
 Points are requested near the visible body center (the torso for people).
@@ -93,8 +120,9 @@ By default, the expression determines how many objects `Ground` asks the
 model to locate.
 
 ```python
-task = Ground(backend)
-boxes = task(("image.jpg", "the two people on the right")).boxes
+task = Ground(backend, target="the two people on the right")
+output = task("image.jpg")
+print(output.result.boxes)
 ```
 
 If “the red cup” yields two boxes, the application can use both to ask for
@@ -109,10 +137,11 @@ Map each attribute name to its allowed values or value descriptions:
 from ml_pipes.vlm import Attributes
 
 task = Attributes(backend, attributes={"material": ["wood", "metal"]})
-result = task("image.jpg")
-print(result.attributes)
+output = task("image.jpg")
+print(output.result.attributes)
 
-result = task(("image.jpg", {"color": {"blue": "A blue surface", "red": ""}}))
+output = task(("image.jpg", {"color": {"blue": "A blue surface", "red": ""}}))
+print(output.result.attributes)
 ```
 
 A per-call mapping replaces the complete attribute definition for that request;
@@ -133,20 +162,20 @@ description of salient visible content:
 from ml_pipes.vlm import Answer, Describe
 
 describe = Describe(backend, context="Describe visible damage to the chair.")
-result = describe("chair.jpg")
-print(result.description)
+output = describe("chair.jpg")
+print(output.result.description)
 ```
 
-Use `Answer` for an explicit question. Set a default question or supply one per
-call as `(image, question)`, following the grounding input pattern:
+Use `Answer` for an explicit question. Set a default question and override it
+with `(image, question)` for an individual call:
 
 ```python
 answer = Answer(backend, question="What material is the chair made of?")
-result = answer("chair.jpg")
+output = answer("chair.jpg")
+print(output.result.answer)
 
-answer = Answer(backend)
-result = answer(("street.jpg", "What is the cyclist carrying?"))
-print(result.status, result.answer)
+output = answer(("street.jpg", "What is the cyclist carrying?"))
+print(output.result.status, output.result.answer)
 ```
 
 Questions must be nonempty strings. A missing question or invalid override
@@ -171,28 +200,46 @@ supplied by the dataset.
 
 ## Coordinates and results
 
-`Detect` and `Ground` use continuous pixels of the input image, with the origin
-at the top left. Boxes are `xyxy` rows and points are `xy` rows. The task
-converts normalized model coordinates to pixels without rounding or clipping.
-Coordinates must be finite and inside the image, and boxes must have positive
-area. Detection boxes may overlap.
+`Detect` and `Ground` return floating-point pixel coordinates with the origin
+at the top-left corner of the input image. Boxes are `xyxy` rows and points are
+`xy` rows. The tasks scale normalized model coordinates by the image width and
+height, preserving fractions. Coordinates must be finite and within the image
+bounds, including the edges. Boxes must have positive area and detection boxes
+may overlap.
+
+Keep fractional coordinates for geometry and metrics such as IoU. Convert them
+when an API requires integers, such as NumPy indexing or slicing. For a crop,
+floor `x1` and `y1` and ceil `x2` and `y2` to get slice bounds. For a point used
+as an index, round it and clamp `x` to `0` through `width - 1` and `y` to `0`
+through `height - 1`.
 
 ```python
-from ml_pipes.vlm import Detect, Ground
+from ml_pipes.vlm import Detect
 
-detection = Detect(backend, labels=["cup"])("image.jpg")
-grounding = Ground(backend, target="the left cup", geometry="point")("image.jpg")
+task = Detect(backend, labels=["cup"])
+output = task("image.jpg")
+detection = output.result
 
-print(detection.boxes, grounding.points)
+print(detection.boxes)
 if detection.instances:
     print(detection.instances[0].label, detection.instances[0].box)
+```
+
+```python
+from ml_pipes.vlm import Ground
+
+task = Ground(backend, target="the left cup", geometry="point")
+output = task("image.jpg")
+grounding = output.result
+
+print(grounding.points)
 if grounding.instances:
     print(grounding.instances[0].point)
 ```
 
 Detection labels follow the box rows. Edits through coordinate arrays or
 instance rows update the same values. Use a slice for in-place edits, for example
-`detection.boxes[:] += 1`, because result fields are frozen. Use `.copy()` for an
+`detection.boxes[:] += 1`, because prediction fields are frozen. Use `.copy()` for an
 independent array.
 When filtering or reordering detections, select boxes and labels together.
 Use `torch.from_numpy(detection.boxes)` to share coordinates with TorchVision.
@@ -202,17 +249,19 @@ to measure prediction quality on labeled data.
 
 ## Usage
 
-Task results expose optional `usage` supplied by the backend:
+Task outputs expose optional `usage` supplied by the backend:
 
 ```python
 task = Classify(backend, labels=["cat", "dog"])
-result = task("image.jpg")
-if result.usage is not None:
-    print(result.usage.input_tokens, result.usage.output_tokens)
-    print(result.usage.estimated_cost, result.usage.reported_cost)
+output = task("image.jpg")
+if output.usage is not None:
+    print(output.usage.input_tokens, output.usage.output_tokens)
+    print(output.usage.estimated_cost, output.usage.reported_cost)
 ```
 
-PydanticAI usage includes structured-output correction attempts for that call.
+`TaskOutput.usage` covers the entire call, including any structured-output
+correction attempts. On a terminal response error, PydanticAI exposes available
+usage on the exception.
 Cached input tokens and reasoning output tokens are included in the respective
 input/output totals. `requests` counts agent model-response steps; SDK transport
 retries may be unobservable. A positive `unmeasured_requests` means some responses
@@ -230,12 +279,40 @@ Tasks also work as pipeline operators:
 
 ```python
 from ml_pipes.core import Pipeline
+from ml_pipes.vlm import Ground
 
-task = Ground(backend, target="the leftmost cat")
-pipeline = Pipeline([task])
+pipeline = Pipeline([
+    Ground(backend, target="the leftmost cat")
+])
 pipeline.validate(strict=True)
-result = pipeline("image.jpg")
-result = pipeline(("image.jpg", "the person on the right"))
+
+output = pipeline("image.jpg")
+print(output.result.boxes)
+
+output = pipeline(("image.jpg", "the person on the right"))
+print(output.result.boxes)
+```
+
+Use the input type to select the grouped contract when the task starts the
+pipeline. A preceding operator can also supply the list type. A typed `Map`
+extracts predictions for downstream operators.
+
+```python
+from ml_pipes.standard import Map
+from ml_pipes.vlm import GroundingPrediction, TaskOutput
+
+def get_predictions(output: TaskOutput[list[GroundingPrediction]]) -> list[GroundingPrediction]:
+    return output.result
+
+pipeline = Pipeline([
+    Ground(backend, target="the leftmost cat"),
+    Map(get_predictions)
+])
+pipeline.validate(pipeline_input_type=list[str], strict=True)
+
+predictions = pipeline(["first.jpg", "second.jpg"])
+first, second = predictions
+print(first.boxes, second.boxes)
 ```
 
 The pipeline passes a tuple as one argument. Grounding without a default target
@@ -251,14 +328,14 @@ interface may change. Subclasses follow this convention:
 
 | Member | Subclass responsibility |
 |---|---|
-| `__init__` | Call `_configure(model, context)`, then set `_instruction` and `_spec` (`ResponseSpec`) defaults |
-| `__call__` | Validate task inputs, load an `ImagePayload`, call `_predict()`, and convert `response.data` into a result, forwarding `response.usage` |
-| `resolve_contract` | Declare input types when they depend on instance configuration |
+| `__init__` | Call `_configure(model, context)`, then set `_instruction` and `_spec` (`PredictionSpec`) defaults |
+| `__call__` | Resolve task settings and call `_run()` with the task's prediction converter |
+| `resolve_contract` | Declare the input and task output types for the upstream shape and task configuration |
 
 An instruction or response specification may default to `None` when supplied
-per call. Resolve it before calling `_predict(image, instruction=...,
-response_spec=...)`. Keep overrides local to the call. `_predict()` appends
-context and returns a `ModelResponse` with validated data and the backend's usage.
+per call. Resolve it before calling `_run()`. The shared execution path loads
+images, appends context, validates the response, and calls the converter for
+each image before wrapping the predictions in a `TaskOutput`.
 
 Decorate concrete tasks with `@Operator` and annotate their input and result
 types for pipeline integration. New task types use

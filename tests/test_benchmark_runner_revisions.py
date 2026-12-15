@@ -60,7 +60,7 @@ def test_runners_save_config_and_task_revisions_before_inference(tmp_path, monke
                 "output_reasoning_tokens": 0, "unmeasured_requests": 0,
                 "estimated_cost_usd": "0.001", "estimated_cost_source": "offline test",
             })
-            return vlm.ModelResponse(prediction)
+            return vlm.ModelResponse((prediction,))
 
     monkeypatch.setattr(vlm, "PydanticAIBackend", lambda model, **kwargs: Backend(model))
     monkeypatch.setattr(runner.metadata, "distributions", lambda: [])

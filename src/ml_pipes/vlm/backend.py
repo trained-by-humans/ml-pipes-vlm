@@ -1,16 +1,19 @@
 """PydanticAI execution backend for structured vision-language tasks."""
 from __future__ import annotations
 
-from collections.abc import Mapping
-from decimal import Decimal
+from collections.abc import Callable, Mapping
+from decimal import Decimal, DecimalException
 from typing import Literal
 
 from pydantic_ai import Agent, BinaryContent, ModelRetry, NativeOutput, PromptedOutput, StructuredDict, ToolOutput, messages
+from pydantic_ai.capabilities import Hooks
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.models import Model
+from pydantic_ai.usage import RunUsage
 
 from ._images import encode_image
 from ._response_errors import response_error
+from ._schemas import batch_response_schema
 from .errors import InvalidModelResponseError, ModelExecutionError
 from .types import ModelRequest, ModelResponse, Usage
 
@@ -36,51 +39,93 @@ class PydanticAIBackend:
         self.retries = retries
 
     def __call__(self, request: ModelRequest) -> ModelResponse:
-        image = BinaryContent(data=encode_image(request.image), media_type="image/png")
-        output_type = StructuredDict(dict(request.response_spec.schema))
+        if not request.images:
+            raise ValueError("A model request requires at least one image")
+        images = [BinaryContent(data=encode_image(image), media_type="image/png") for image in request.images]
+        spec = request.prediction_spec
+        if len(images) == 1:
+            data, usage = self._run([request.instruction, images[0]], spec.schema, spec.validate)
+            return ModelResponse((data,), usage=usage)
+
+        ids = tuple(f"im{index:02d}" for index in range(1, len(images) + 1))
+        schema, validate = batch_response_schema(spec, ids)
+        fields = ", ".join(spec.schema.get("properties", ()))
+        task_fields = f"the task fields ({fields})" if fields else "the task fields"
+        instruction = request.instruction + (
+            '\nApply the task to each image independently. Return a JSON object with one key, "results". '
+            'The value of "results" is an array with one object per image. '
+            'Set "image_id" to the ID shown immediately before the corresponding image. '
+            f'Include {task_fields} alongside "image_id".'
+        )
+        content: list[str | BinaryContent] = [instruction]
+        for image_id, image in zip(ids, images, strict=True):
+            content.extend([f"Image {image_id}:", image])
+        data, usage = self._run(content, schema, validate)
+        return ModelResponse(tuple(data["results"]), usage=usage)
+
+    def _run(
+        self, content: list[str | BinaryContent], schema: Mapping[str, object],
+        validate: Callable[[object], Mapping[str, object]],
+    ) -> tuple[Mapping[str, object], Usage]:
+        output_type = StructuredDict(dict(schema))
         marker = {
             "prompted": PromptedOutput,
             "native": NativeOutput,
             "tool": ToolOutput,
         }[self.output_mode]
+        responses: list[messages.ModelResponse] = []
+
+        async def record_response(ctx, *, request_context, response):
+            responses.append(response)
+            return response
+
         agent = Agent(
             self.model,
             output_type=marker(output_type),
             retries=self.retries,
+            capabilities=[Hooks(after_model_request=record_response)],
         )
 
         @agent.output_validator
-        def validate(data: dict[str, object]) -> Mapping[str, object]:
+        def validate_output(data: dict[str, object]) -> Mapping[str, object]:
             try:
-                return request.response_spec.validate(data)
+                return validate(data)
             except InvalidModelResponseError as exc:
                 raise ModelRetry(str(exc)) from exc
 
+        usage = RunUsage()
         try:
-            result = agent.run_sync([request.instruction, image])
+            result = agent.run_sync(content, usage=usage)
         except UnexpectedModelBehavior as exc:
-            raise response_error(exc) from exc
+            error = response_error(exc)
+            if usage.requests:
+                error.usage = _usage(usage, responses)
+            raise error from exc
         except Exception as exc:
-            raise ModelExecutionError(str(exc)) from exc
-        usage = result.usage
-        responses = [message for message in result.new_messages() if isinstance(message, messages.ModelResponse)]
-        reported_costs = [(response.provider_details or {}).get("cost") for response in responses]
-        reported_cost = (
-            sum((Decimal(str(cost)) for cost in reported_costs), Decimal(0))
-            if reported_costs and all(cost is not None for cost in reported_costs)
-            else None
-        )
-        return ModelResponse(
-            data=result.output,
-            usage=Usage(
-                input_tokens=usage.input_tokens,
-                output_tokens=usage.output_tokens,
-                cache_read_tokens=usage.cache_read_tokens,
-                cache_write_tokens=usage.cache_write_tokens,
-                output_reasoning_tokens=usage.output_reasoning_tokens,
-                requests=usage.requests,
-                unmeasured_requests=usage.unmeasured_requests,
-                estimated_cost=usage.cost,
-                reported_cost=reported_cost,
-            ),
-        )
+            error = ModelExecutionError(str(exc))
+            if usage.requests:
+                error.usage = _usage(usage, responses)
+            raise error from exc
+        return result.output, _usage(result.usage, responses)
+
+
+def _usage(usage: RunUsage, responses: list[messages.ModelResponse]) -> Usage:
+    reported_costs = [(response.provider_details or {}).get("cost") for response in responses]
+    reported_cost = None
+    if reported_costs and all(cost is not None for cost in reported_costs):
+        try:
+            total = sum((Decimal(str(cost)) for cost in reported_costs), Decimal(0))
+            reported_cost = total if total.is_finite() else None
+        except DecimalException:
+            reported_cost = None
+    return Usage(
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        cache_read_tokens=usage.cache_read_tokens,
+        cache_write_tokens=usage.cache_write_tokens,
+        output_reasoning_tokens=usage.output_reasoning_tokens,
+        requests=usage.requests,
+        unmeasured_requests=usage.unmeasured_requests,
+        estimated_cost=usage.cost,
+        reported_cost=reported_cost,
+    )

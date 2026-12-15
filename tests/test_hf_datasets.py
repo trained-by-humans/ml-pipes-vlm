@@ -27,7 +27,7 @@ class Backend:
 
     def __call__(self, request):
         self.calls.append(request)
-        return ModelResponse(self.response)
+        return ModelResponse((self.response,))
 
 
 def classification(image):
@@ -46,8 +46,9 @@ def test_hf_default_selection_keeps_vocabulary_and_rgb_pixels(image):
     assert metrics.top1 == 1 and metrics.names == ("cat", "dog", "fox")
     assert metrics.summary()[2]["support"] == 0
     request = backend.calls[0]
-    assert request.image.color_space == "RGB" and request.image.size == (120, 60)
-    np.testing.assert_array_equal(request.image.array[0, 0], [200, 30, 10])
+    image, = request.images
+    assert image.color_space == "RGB" and image.size == (120, 60)
+    np.testing.assert_array_equal(image.array[0, 0], [200, 30, 10])
     assert "Use the whole image." in request.instruction
     assert "Original description" not in request.instruction
     assert task.labels == {"animal": "Original description"}
@@ -61,7 +62,8 @@ def test_hf_default_image_modes_are_converted_only_at_task_input(mode):
     }))
     backend = Backend({"labels": ["cat"]})
     assert Classify(backend).val(dataset=dataset, verbose=False).top1 == 1
-    np.testing.assert_array_equal(backend.calls[0].image.array, np.asarray(source.convert("RGB")))
+    image, = backend.calls[0].images
+    np.testing.assert_array_equal(image.array, np.asarray(source.convert("RGB")))
     assert dataset[0]["image"].mode == mode and dataset.format["type"] is None
 
 
@@ -142,7 +144,7 @@ def test_hf_attributes_uses_group_features_and_null_targets(image):
     metrics = task.val(dataset=dataset, verbose=False)
     assert metrics.accuracy == 1 and metrics.attribute_decisions == 1
     assert task.attributes is None
-    assert "big" in str(backend.calls[0].response_spec.schema)
+    assert "big" in str(backend.calls[0].prediction_spec.schema)
 
 
 def test_hf_vqa_answer_records_preserve_all_votes(image):

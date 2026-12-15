@@ -97,14 +97,14 @@ def test_all_tasks_receive_schema_and_rgb_image_with_fresh_history(adapter, imag
         pipeline = Pipeline([task])
         pipeline.validate(strict=True)
         results.append(pipeline(image))
-    assert results[0].labels == ("clean",)
-    assert results[1].labels == ("clean", "intact")
-    assert results[2].instances[0].box[2] == 16
-    assert results[3].boxes[0, 3] == 9
-    assert results[4].attributes == {"state": "clean"}
-    assert results[5].description == "A clean window."
-    assert results[6].status == "answered"
-    assert results[6].answer == "clean"
+    assert results[0].result.labels == ("clean",)
+    assert results[1].result.labels == ("clean", "intact")
+    assert results[2].result.instances[0].box[2] == 16
+    assert results[3].result.boxes[0, 3] == 9
+    assert results[4].result.attributes == {"state": "clean"}
+    assert results[5].result.description == "A clean window."
+    assert results[6].result.status == "answered"
+    assert results[6].result.answer == "clean"
     for result in results:
         assert result.usage.input_tokens == 3
         assert result.usage.output_tokens == 2
@@ -121,10 +121,28 @@ def test_all_tasks_receive_schema_and_rgb_image_with_fresh_history(adapter, imag
         assert content[1]["image"].getpixel((0, 0)) == (30, 20, 10)
 
 
+def test_multi_image_transformers_uses_one_chat_and_generation(adapter, image):
+    payload = {"results": [
+        {"image_id": "im01", "status": "found", "point": {"x": .25, "y": .5}},
+        {"image_id": "im02", "status": "found", "point": {"x": .5, "y": .25}},
+    ]}
+    backend, processor = adapter([json.dumps(payload)])
+    task = Ground(backend, geometry="point", single_target=True)
+    small = np.zeros((8, 12, 3), dtype=np.uint8)
+    batch = task(([image, small], "the window"))
+    assert [result.points.tolist() for result in batch.result] == [[[5., 5.]], [[6., 2.]]]
+    assert batch.usage.requests == 1
+    chat, = processor.chats
+    user, = [message["content"] for message in chat if message["role"] == "user"]
+    assert user[0]["text"].count('Target: "the window"') == 1
+    assert [part["type"] for part in user] == ["text", "text", "image", "text", "image"]
+    assert [part["image"].size for part in user if part["type"] == "image"] == [(20, 10), (12, 8)]
+
+
 def test_schema_failure_retries_with_response_and_feedback(adapter, image):
     backend, processor = adapter(['{"labels": ["unknown"]}', '{"labels": ["clean"]}'], retries=1)
     result = Pipeline([Classify(backend, ["clean", "dirty"])])(image)
-    assert result.labels == ("clean",)
+    assert result.result.labels == ("clean",)
     assert result.usage.input_tokens == 6
     assert result.usage.output_tokens == 4
     assert result.usage.requests == 2
@@ -142,7 +160,7 @@ def test_schema_failure_retries_with_response_and_feedback(adapter, image):
 def test_description_prompt_distinguishes_prediction_from_schema(adapter, image):
     backend, processor = adapter(['{"description": "A clean window."}'])
     task = Describe(backend)
-    assert task(image).description == "A clean window."
+    assert task(image).result.description == "A clean window."
     instructions = processor.chats[0][0]["content"][0]["text"]
     assert "Produce an instance of the schema" in instructions
     assert "Do not return the schema itself" in instructions
