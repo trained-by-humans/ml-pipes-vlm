@@ -13,6 +13,7 @@ from .artifacts import (
     run_setup_directory, sample_record, serialize,
 )
 from .task_registry import DATASETS, TASKS
+from .task_misses import prediction_checks
 
 
 def _serialize_attempt(value):
@@ -93,6 +94,7 @@ class RecordingBackend:
             self.attempted_requests += record["attempted_requests"]
             record["elapsed_seconds"] = perf_counter() - started
             record["generations"] = model.generations[before:]
+            self.last_call = record
             self.stream.write(json.dumps(record, default=serialize) + "\n")
             self.stream.flush()
 
@@ -164,6 +166,7 @@ class ReplayBackend:
         if len(request.images) != 1:
             raise ValueError("Benchmark replay requires one image per request")
         record = next(self.records)
+        self.last_call = record
         if encoded(request.prediction_spec.schema) != encoded(record["response_schema"]) or request.instruction != record["instruction"]:
             raise ValueError("Replay task instructions/schema differ from the baseline")
         if "error" in record:
@@ -190,7 +193,7 @@ def task_settings(task_name):
     return settings
 
 
-def evaluate(task_name, backend, dataset, cache):
+def evaluate(task_name, backend, dataset, cache, *, findings=None, frozen_samples=None):
     """Use the same public validator and scoring settings for every backend."""
     spec = TASKS[task_name]
     settings = task_settings(task_name)
@@ -200,6 +203,17 @@ def evaluate(task_name, backend, dataset, cache):
         options["match_iou"] = spec.match_iou
     if spec.tokenizer_version is not None:
         options["tokenizer_version"] = spec.tokenizer_version
+    if findings is not None:
+        features = dataset.features.to_dict()
+
+        def observe(index, sample, accepted, scored):
+            call = backend.last_call
+            frozen = frozen_samples[index] if frozen_samples is not None else sample_record(sample, index)
+            checks = prediction_checks(task_name, call["prediction"], frozen, features, call["instruction"],
+                                       threshold=spec.match_iou, scored=scored) if accepted else {}
+            findings.append({"index": index, "sample_id": frozen["sample_id"], "accepted": accepted, "checks": checks})
+
+        options["_observe_sample"] = observe
     return task.val(**options)
 
 

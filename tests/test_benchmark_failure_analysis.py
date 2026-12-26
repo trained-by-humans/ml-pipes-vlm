@@ -1,6 +1,14 @@
 import json
+from io import StringIO
+from types import SimpleNamespace
 
+from PIL import Image
+import pytest
+from pydantic_ai.messages import ModelResponse, TextPart
+
+from benchmarks.src.evaluation import RecordingBackend, RecordingModel, ReplayBackend, evaluate
 from benchmarks.src.failure_analysis import task_errors
+from ml_pipes.vlm import PydanticAIBackend, TransformersModel
 from ml_pipes.vlm._schemas import classification_spec
 
 
@@ -34,3 +42,24 @@ def test_error_export_preserves_provider_stop_reason_on_interrupted_run(tmp_path
     assert error["sample_status"] == "interrupted"
     assert error["response"].endswith("classify.attempts.jsonl#L2")
     assert error["generation_signals"] == "at_output_cap,output_limit_stop,incomplete_output"
+
+
+def test_recovered_sample_retains_wrong_label_after_replay(monkeypatch, tmp_path):
+    datasets = pytest.importorskip("datasets")
+    dataset = datasets.Dataset.from_dict({"image": [Image.new("RGB", (2, 2))], "label": [0]},
+        features=datasets.Features({"image": datasets.Image(), "label": datasets.ClassLabel(names=["cat", "dog"])}))
+    replies = iter(["broken", '{"labels":["dog"]}'])
+    monkeypatch.setattr(TransformersModel, "_generate",
+                        lambda *args: ModelResponse(parts=[TextPart(next(replies))]))
+    weights = SimpleNamespace(config=SimpleNamespace(is_encoder_decoder=False), eval=lambda: None)
+    model = RecordingModel(weights, None, model_name="test")
+    journal = StringIO()
+    backend = RecordingBackend(PydanticAIBackend(model, retries=1), journal, StringIO())
+    live, replay = [], []
+    original = evaluate("classify", backend, dataset, tmp_path, findings=live)
+    call = json.loads(journal.getvalue())
+    replayed = evaluate("classify", ReplayBackend([call]), dataset, tmp_path, findings=replay)
+    assert call["attempted_requests"] == 2
+    assert live == replay
+    assert live[0]["checks"]["wrong_label"] == {"count": 1, "denominator": 1}
+    assert original.results_dict == replayed.results_dict

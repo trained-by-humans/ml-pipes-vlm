@@ -102,6 +102,9 @@ def test_runners_save_config_and_task_revisions_before_inference(tmp_path, monke
 
     assert runner.main(["--config", str(config_path), "--prepared", str(prepared),
                         "--output", str(output), "--tasks", task, "--samples-per-task", "2"]) == 0
+    findings = json.loads((output / f"{task}.failure-analysis.json").read_text())["samples"]
+    category = "wrong_label" if task == "classify" else "missed_object"
+    assert [row["checks"][category]["count"] for row in findings] == [0, 1]
     assert json.loads((output / "setup_snapshots/model.json").read_text()) == config
     assert json.loads((output / "config.json").read_text()) == {
         **config, "tasks": [task], "samples_per_task": 2,

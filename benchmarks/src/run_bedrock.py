@@ -19,6 +19,7 @@ from .artifacts import (
     model_config_revision, provenance, revision_fields, save_run_setup, utc_now, write_json,
 )
 from .evaluation import RecordingBackend, evaluate, load_prepared, max_retries, remaining_tasks
+from .task_misses import save_findings
 from .task_registry import DATASETS
 
 
@@ -238,12 +239,14 @@ def main(argv=None):
     for task_name in tasks:
         print(f"Running {task_name}: {config['samples_per_task']} frozen samples on {config['model']}", flush=True)
         before = len(model.generations)
+        findings = []
         with ((args.output / f"{task_name}.jsonl").open("w") as stream,
               (args.output / f"{task_name}.attempts.jsonl").open("w") as attempts):
             backend = InfrastructureCheckedBackend(
                 vlm.PydanticAIBackend(model, output_mode=mode, retries=retries), stream, attempts)
             started = perf_counter()
-            metrics = evaluate(task_name, backend, loaded[DATASETS[task_name]], args.prepared.parent / "downloads")
+            metrics = evaluate(task_name, backend, loaded[DATASETS[task_name]], args.prepared.parent / "downloads",
+                               findings=findings, frozen_samples=manifest["datasets"][DATASETS[task_name]]["samples"])
             wall_seconds = perf_counter() - started
         if metrics.seen != config["samples_per_task"] or backend.index != metrics.seen:
             raise RuntimeError("Benchmark did not evaluate the requested number of samples")
@@ -263,6 +266,7 @@ def main(argv=None):
             "speed_ms_per_sample": metrics.speed, "elapsed_seconds": metrics.elapsed_seconds,
             "wall_seconds": wall_seconds, "usage": usage_summary(model.generations[before:], backend.attempted_requests),
         }
+        save_findings(args.output, task_name, findings)
         write_json(args.output / f"{task_name}.json", report)
         from .generate_report import generate_report
         generate_report(args.output.parent)
