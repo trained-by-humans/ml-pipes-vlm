@@ -77,7 +77,8 @@ def main(argv=None):
     weights = AutoModelForImageTextToText.from_pretrained(
         config["model"], dtype=getattr(torch, config["dtype"]), **options,
     ).to(device)
-    model = RecordingModel(weights, processor, model_name=config["model"], max_new_tokens=config["max_new_tokens"])
+    model = RecordingModel(weights, processor, model_name=config["model"], max_new_tokens=config["max_new_tokens"],
+                           tokenizer_revision=config["checkpoint_revision"])
     load_seconds = perf_counter() - started
     model_metadata = {
         "load_seconds": load_seconds, "config": weights.config.to_dict(),
@@ -102,8 +103,9 @@ def main(argv=None):
         dataset_name = DATASETS[task_name]
         dataset = loaded[dataset_name]
         before = len(model.generations)
-        with (args.output / f"{task_name}.jsonl").open("w") as stream:
-            backend = RecordingBackend(vlm.PydanticAIBackend(model, retries=retries), stream)
+        with ((args.output / f"{task_name}.jsonl").open("w") as stream,
+              (args.output / f"{task_name}.attempts.jsonl").open("w") as attempts):
+            backend = RecordingBackend(vlm.PydanticAIBackend(model, retries=retries), stream, attempts)
             settings = task_settings(task_name)
             started = perf_counter()
             metrics = evaluate(task_name, backend, dataset, args.prepared.parent / "downloads")

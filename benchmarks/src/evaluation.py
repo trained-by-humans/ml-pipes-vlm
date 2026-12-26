@@ -1,6 +1,8 @@
 """Shared validation, dataset verification and response recording for benchmark runners."""
 from __future__ import annotations
 
+from base64 import b64encode
+from datetime import datetime
 import json
 from time import perf_counter
 
@@ -13,16 +15,27 @@ from .artifacts import (
 from .task_registry import DATASETS, TASKS
 
 
+def _serialize_attempt(value):
+    if isinstance(value, bytes):
+        return {"base64": b64encode(value).decode("ascii")}
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return serialize(value)
+
+
 class RecordingModel(vlm.TransformersModel):
     """Observe the existing adapter before PydanticAI parses the response."""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, tokenizer_revision=None, **kwargs):
         self.generations = []
         self.attempted_requests = 0
+        self.tokenizer_revision = tokenizer_revision
         super().__init__(*args, **kwargs)
 
     def _generate(self, messages, info):
         self.attempted_requests += 1
+        if emit := getattr(self, "_attempt_event", None):
+            emit("started", {"tokenizer_revision": self.tokenizer_revision})
         started = perf_counter()
         response = super()._generate(messages, info)
         self.generations.append({
@@ -37,8 +50,9 @@ class RecordingModel(vlm.TransformersModel):
 class RecordingBackend:
     """Journal each task call, including responses that fail output validation."""
 
-    def __init__(self, backend, stream):
+    def __init__(self, backend, stream, attempt_stream=None):
         self.backend, self.stream = backend, stream
+        self.attempt_stream = attempt_stream
         self.index = 0
         self.attempted_requests = 0
 
@@ -52,6 +66,19 @@ class RecordingBackend:
         record = {"index": self.index, "instruction": request.instruction,
                   "response_schema": request.prediction_spec.schema}
         self.index += 1
+
+        def emit(event, details):
+            attempt = model.attempted_requests - attempts_before
+            row = {"index": record["index"], "attempt": attempt or None,
+                   "event": event, **details}
+            self.attempt_stream.write(json.dumps(row, default=_serialize_attempt) + "\n")
+            self.attempt_stream.flush()
+
+        if self.attempt_stream is not None:
+            emit("sample", {"instruction": request.instruction,
+                            "response_schema": request.prediction_spec.schema,
+                            "output_mode": getattr(self.backend, "output_mode", None)})
+            model._attempt_event = emit
         try:
             response = self.backend(request)
             record["prediction"], = response.predictions
@@ -60,6 +87,8 @@ class RecordingBackend:
             record["error"] = {"type": type(exc).__name__, "message": str(exc)}
             raise
         finally:
+            if self.attempt_stream is not None:
+                model._attempt_event = None
             record["attempted_requests"] = model.attempted_requests - attempts_before
             self.attempted_requests += record["attempted_requests"]
             record["elapsed_seconds"] = perf_counter() - started
@@ -103,6 +132,7 @@ def remaining_tasks(output, config, manifest):
     for task in config["tasks"]:
         report_path = output / f"{task}.json"
         journal = output / f"{task}.jsonl"
+        attempts = output / f"{task}.attempts.jsonl"
         if report_path.exists():
             report = json.loads(report_path.read_text())
             calls = [json.loads(line) for line in journal.read_text().splitlines()]
@@ -118,7 +148,7 @@ def remaining_tasks(output, config, manifest):
             ):
                 raise ValueError(f"Cannot verify completed task revisions: {task}")
         else:
-            if journal.exists() and journal.stat().st_size:
+            if any(path.exists() and path.stat().st_size for path in (journal, attempts)):
                 raise ValueError(f"Task {task} has an interrupted request journal; preserve and inspect it before resuming")
             pending.append(task)
     return pending

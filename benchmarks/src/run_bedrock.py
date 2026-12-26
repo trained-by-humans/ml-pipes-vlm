@@ -38,6 +38,9 @@ class RecordingBedrockModel(BedrockConverseModel):
 
     async def request(self, messages, model_settings, model_request_parameters):
         self.attempted_requests += 1
+        if emit := getattr(self, "_attempt_event", None):
+            effective_settings = {**(self.settings or {}), **(model_settings or {})}
+            emit("started", {"effective_limit": effective_settings.get("max_tokens")})
         self.output_config = None
         started = perf_counter()
         response = await super().request(messages, model_settings, model_request_parameters)
@@ -66,6 +69,11 @@ class RecordingBedrockModel(BedrockConverseModel):
             **({"output_config": self.output_config} if self.output_config is not None else {}),
         })
         return response
+
+    async def _process_response(self, response):
+        if emit := getattr(self, "_attempt_event", None):
+            emit("response", {"provider_response": response, "output_config": self.output_config})
+        return await super()._process_response(response)
 
 
 def output_mode(config):
@@ -230,8 +238,10 @@ def main(argv=None):
     for task_name in tasks:
         print(f"Running {task_name}: {config['samples_per_task']} frozen samples on {config['model']}", flush=True)
         before = len(model.generations)
-        with (args.output / f"{task_name}.jsonl").open("w") as stream:
-            backend = InfrastructureCheckedBackend(vlm.PydanticAIBackend(model, output_mode=mode, retries=retries), stream)
+        with ((args.output / f"{task_name}.jsonl").open("w") as stream,
+              (args.output / f"{task_name}.attempts.jsonl").open("w") as attempts):
+            backend = InfrastructureCheckedBackend(
+                vlm.PydanticAIBackend(model, output_mode=mode, retries=retries), stream, attempts)
             started = perf_counter()
             metrics = evaluate(task_name, backend, loaded[DATASETS[task_name]], args.prepared.parent / "downloads")
             wall_seconds = perf_counter() - started

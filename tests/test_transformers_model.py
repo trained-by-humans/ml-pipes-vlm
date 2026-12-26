@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from dataclasses import replace
 from decimal import Decimal
+from io import StringIO
 import json
 import sys
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from benchmarks.src.evaluation import RecordingBackend, RecordingModel
 
 from ml_pipes.core import Pipeline
 from ml_pipes.vision import ImagePayload
@@ -58,6 +60,25 @@ class Weights:
         assert kwargs["max_new_tokens"] == 128
         assert kwargs["do_sample"] is False
         return np.array([[101, 102, 103, 201, 202]])
+
+
+def test_attempt_journal_preserves_tokens_and_retry_text(monkeypatch, image):
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(inference_mode=nullcontext))
+    attempts = StringIO()
+    stream = StringIO()
+    outputs = ["invalid JSON", '{"labels":["clean"]}']
+    model = RecordingModel(Weights(), Processor(outputs), model_name="test", tokenizer_revision="abc",
+                           max_new_tokens=128)
+    backend = RecordingBackend(PydanticAIBackend(model, retries=1), stream, attempts)
+    assert Classify(backend, ["clean", "dirty"])(image).result.labels == ("clean",)
+    events = [json.loads(line) for line in attempts.getvalue().splitlines()]
+    assert [(row["event"], row["attempt"]) for row in events] == [
+        ("sample", None), ("started", 1), ("tokens", 1), ("response", 1),
+        ("started", 2), ("tokens", 2), ("response", 2),
+    ]
+    assert events[1]["tokenizer_revision"] == "abc"
+    assert events[2]["token_ids"] == [201, 202]
+    assert [events[3]["text"], events[6]["text"]] == outputs
 
 
 @pytest.fixture

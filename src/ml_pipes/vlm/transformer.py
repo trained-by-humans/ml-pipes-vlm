@@ -129,11 +129,22 @@ class TransformersModel(FunctionModel):
             )
             # Decoder-only generate() includes the prompt; return only new tokens.
             completion = generated[:, input_tokens:]
+            output_tokens = completion.shape[-1]
+            emit = getattr(self, "_attempt_event", None)
+            if emit is not None:
+                token_ids = completion[0].tolist()
+                config = getattr(self.weights, "generation_config", None)
+                eos = getattr(config, "eos_token_id", None)
+                eos_ids = [eos] if isinstance(eos, int) else eos or []
+                emit("tokens", {"token_ids": token_ids, "effective_limit": limit,
+                                "input_tokens": input_tokens, "output_tokens": output_tokens,
+                                "eos_at_end": bool(token_ids and token_ids[-1] in eos_ids) if eos_ids else None})
             text = self.processor.batch_decode(
                 completion, skip_special_tokens=True,
                 clean_up_tokenization_spaces=False,
             )[0]
-            output_tokens = completion.shape[-1]
+            if emit is not None:
+                emit("response", {"text": text})
         return ModelResponse(
             parts=[TextPart(text)],
             usage=RequestUsage(input_tokens=input_tokens, output_tokens=output_tokens),

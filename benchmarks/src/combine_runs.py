@@ -193,6 +193,15 @@ def combine(sources, prepared, output):
         calls = [{**row, "index": row["index"] + segment["offset"]}
                  for segment in segments for row in segment["records"][task]]
         (output / f"{task}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in calls))
+        attempt_paths = [(segment["source"] / f"{task}.attempts.jsonl", segment["offset"]) for segment in segments]
+        if any(path.is_file() for path, _ in attempt_paths):
+            with (output / f"{task}.attempts.jsonl").open("w") as out:
+                for path, offset in attempt_paths:
+                    if path.is_file():
+                        for line in path.read_text().splitlines():
+                            row = json.loads(line)
+                            row["index"] += offset
+                            out.write(json.dumps(row) + "\n")
         started = perf_counter()
         metrics = evaluate(task, ReplayBackend(calls), loaded[DATASETS[task]], prepared.parent / "downloads")
         if metrics.seen != config["samples_per_task"]:

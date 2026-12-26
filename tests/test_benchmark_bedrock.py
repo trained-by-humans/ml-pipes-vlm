@@ -204,7 +204,8 @@ def test_bedrock_correction_requests_include_all_usage_and_history(succeeds):
     model = RecordingBedrockModel("qwen.qwen3-vl-235b-a22b", provider=BedrockProvider(bedrock_client=client),
                                   settings={"max_tokens": 4096})
     stream = StringIO()
-    backend = InfrastructureCheckedBackend(PydanticAIBackend(model, retries=2), stream)
+    attempts = StringIO()
+    backend = InfrastructureCheckedBackend(PydanticAIBackend(model, retries=2), stream, attempts)
     with stubber:
         task = Classify(backend, labels=["cat"])
         if succeeds:
@@ -217,6 +218,9 @@ def test_bedrock_correction_requests_include_all_usage_and_history(succeeds):
     assert backend.index == 1
     assert record["attempted_requests"] == usage["attempted_requests"] == 3
     assert len(record["generations"]) == usage["measured_requests"] == 3
+    raw = [row for line in attempts.getvalue().splitlines() if (row := json.loads(line))["event"] == "response"]
+    assert [row["attempt"] for row in raw] == [1, 2, 3]
+    assert raw[0]["provider_response"]["output"]["message"]["content"] == [{"text": "not JSON"}]
     assert usage["unmeasured_requests"] == 0
     assert usage["input_tokens"] == 300 and usage["output_tokens"] == 30
     assert usage["estimated_cost_complete"]
@@ -301,6 +305,10 @@ def test_resume_skips_completed_tasks_and_refuses_to_repeat_interrupted_requests
     with pytest.raises(ValueError, match="task spec differs"):
         remaining_tasks(tmp_path, config, manifest)
     path.write_bytes(original)
+    (tmp_path / "describe.attempts.jsonl").write_text('{"index":0,"attempt":1,"event":"started"}\n')
+    with pytest.raises(ValueError, match="interrupted request journal"):
+        remaining_tasks(tmp_path, config, manifest)
+    (tmp_path / "describe.attempts.jsonl").unlink()
     (tmp_path / "describe.jsonl").write_text('{"index":0}\n')
     with pytest.raises(ValueError, match="interrupted request journal"):
         remaining_tasks(tmp_path, config, manifest)
