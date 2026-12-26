@@ -72,13 +72,18 @@ def test_attempt_journal_preserves_tokens_and_retry_text(monkeypatch, image):
     backend = RecordingBackend(PydanticAIBackend(model, retries=1), stream, attempts)
     assert Classify(backend, ["clean", "dirty"])(image).result.labels == ("clean",)
     events = [json.loads(line) for line in attempts.getvalue().splitlines()]
-    assert [(row["event"], row["attempt"]) for row in events] == [
+    capture = [row for row in events if row["event"] in {"sample", "started", "tokens", "response"}]
+    assert [(row["event"], row["attempt"]) for row in capture] == [
         ("sample", None), ("started", 1), ("tokens", 1), ("response", 1),
         ("started", 2), ("tokens", 2), ("response", 2),
     ]
-    assert events[1]["tokenizer_revision"] == "abc"
-    assert events[2]["token_ids"] == [201, 202]
-    assert [events[3]["text"], events[6]["text"]] == outputs
+    assert capture[1]["tokenizer_revision"] == "abc"
+    assert capture[2]["token_ids"] == [201, 202]
+    assert [capture[3]["text"], capture[6]["text"]] == outputs
+    error, = [row for row in events if row["event"] == "error"]
+    assert error["attempt"] == 1
+    assert error["type"] == "ResponseSyntaxError"
+    assert error["violations"][0]["code"] == "json_invalid"
 
 
 @pytest.fixture

@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 
 from .artifacts import digest, run_config_path, utc_now, write_json
+from .failure_analysis import export_errors
 from .task_registry import DATASETS, METRICS, TASK_SECTIONS, task_spec_hashes
 
 TASK_ANCHORS = {task: (variation or title).lower().replace(" ", "-")
@@ -302,6 +303,7 @@ def generate_report(directory):
     reports = load_task_reports(directory)
     output = directory.parent / "reports"
     output.mkdir(parents=True, exist_ok=True)
+    export_errors(directory, output)
     lines = [
         "# VLM benchmarks: by model and task", "",
         "> [!CAUTION]",

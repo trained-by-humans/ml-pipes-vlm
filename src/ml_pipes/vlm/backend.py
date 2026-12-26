@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping
 from decimal import Decimal, DecimalException
 from typing import Literal
 
+from pydantic import ValidationError
 from pydantic_ai import Agent, BinaryContent, ModelRetry, NativeOutput, PromptedOutput, StructuredDict, ToolOutput, messages
 from pydantic_ai.capabilities import Hooks
 from pydantic_ai.exceptions import UnexpectedModelBehavior
@@ -12,7 +13,7 @@ from pydantic_ai.models import Model
 from pydantic_ai.usage import RunUsage
 
 from ._images import encode_image
-from ._response_errors import response_error
+from ._response_errors import error_details, response_error, validation_error
 from ._schemas import batch_response_schema
 from .errors import InvalidModelResponseError, ModelExecutionError
 from .types import ModelRequest, ModelResponse, Usage
@@ -74,16 +75,37 @@ class PydanticAIBackend:
             "tool": ToolOutput,
         }[self.output_mode]
         responses: list[messages.ModelResponse] = []
+        emit = getattr(self.model, "_attempt_event", None)
 
         async def record_response(ctx, *, request_context, response):
             responses.append(response)
+            if emit is not None:
+                details = response.provider_details or {}
+                emit("response_metadata", {"finish_reason": response.finish_reason,
+                                          "provider_reason": details.get("finish_reason"),
+                                          "refusal": details.get("refusal"),
+                                          "channels": [part.part_kind for part in response.parts]})
             return response
+
+        def record_error(error, *, terminal=False, cause=None):
+            if emit is not None:
+                emit("error", {"type": type(error).__name__, "message": str(error),
+                               "violations": error_details(error), "terminal": terminal,
+                               "cause_type": type(cause).__name__ if cause is not None else None})
+
+        async def record_parser_error(ctx, *, output_context, output, error):
+            if isinstance(error, ValidationError):
+                classified = validation_error(error)
+                classified.__cause__ = error
+                record_error(classified)
+            raise error
 
         agent = Agent(
             self.model,
             output_type=marker(output_type),
             retries=self.retries,
-            capabilities=[Hooks(after_model_request=record_response)],
+            capabilities=[Hooks(after_model_request=record_response,
+                                output_validate_error=record_parser_error if emit is not None else None)],
         )
 
         @agent.output_validator
@@ -91,6 +113,7 @@ class PydanticAIBackend:
             try:
                 return validate(data)
             except InvalidModelResponseError as exc:
+                record_error(exc)
                 raise ModelRetry(str(exc)) from exc
 
         usage = RunUsage()
@@ -98,11 +121,13 @@ class PydanticAIBackend:
             result = agent.run_sync(content, usage=usage)
         except UnexpectedModelBehavior as exc:
             error = response_error(exc)
+            record_error(error, terminal=True, cause=exc)
             if usage.requests:
                 error.usage = _usage(usage, responses)
             raise error from exc
         except Exception as exc:
             error = ModelExecutionError(str(exc))
+            record_error(error, terminal=True, cause=exc)
             if usage.requests:
                 error.usage = _usage(usage, responses)
             raise error from exc
