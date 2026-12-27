@@ -6,10 +6,12 @@ import csv
 from datetime import datetime, timezone
 from html import escape
 import json
+import logging
 from pathlib import Path
 import re
 
 from .artifacts import digest, run_config_path, utc_now, write_json
+from .failure_analysis import export_failure_tables
 from .task_registry import DATASETS, METRICS, TASK_SECTIONS, task_spec_hashes
 
 TASK_ANCHORS = {task: (variation or title).lower().replace(" ", "-")
@@ -296,12 +298,22 @@ def summarize_task_report(path, report, report_link):
     return row, table_row
 
 
-def generate_report(directory):
+def generate_report(directory, *, strict_diagnostics=True):
     """Build the benchmark overview and report artifacts from saved task reports."""
     directory = Path(directory)
     reports = load_task_reports(directory)
     output = directory.parent / "reports"
     output.mkdir(parents=True, exist_ok=True)
+    diagnostics = {}
+    try:
+        inputs = export_failure_tables(directory, output, reports)
+        diagnostics["diagnostics_inputs_sha256"] = {
+            str(path.relative_to(directory)): digest(path.read_bytes()) for path in sorted(inputs)
+        }
+    except Exception as exc:
+        if strict_diagnostics:
+            raise
+        logging.getLogger(__name__).warning("Could not refresh failure analysis exports (%s)", exc)
     lines = [
         "# VLM benchmarks: by model and task", "",
         "> [!CAUTION]",
@@ -422,11 +434,13 @@ def generate_report(directory):
         "summarizer_sha256": digest(Path(__file__).read_bytes()),
         "source_sha256": {
             **{f"benchmarks/src/{name}": digest(Path(__file__).with_name(name).read_bytes())
-               for name in ("generate_report.py", "task_registry.py", "artifacts.py")},
+               for name in ("generate_report.py", "task_registry.py", "artifacts.py",
+                            "failure_analysis.py", "task_misses.py")},
             **task_spec_hashes(),
         },
         "reports_sha256": report_hashes,
         "run_metadata_sha256": metadata_hashes,
+        **diagnostics,
     })
     fields = list(dict.fromkeys(key for row in rows for key in row))
     if rows:

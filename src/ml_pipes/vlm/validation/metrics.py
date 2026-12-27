@@ -169,6 +169,7 @@ class AnswerMetrics(_RunMetrics):
         }
         self._images: set[Path] = set()
         self.status_counts = dict.fromkeys(("answered", "unanswerable"), 0)
+        self._observe_score = None
         self.dataset_metadata: dict[str, object] = dict(SCORER_METADATA)
 
     def update(
@@ -187,6 +188,8 @@ class AnswerMetrics(_RunMetrics):
             elif prediction.status != "unanswerable" or prediction.answer is not None:
                 raise ValueError("Invalid answer status/answer combination")
             self.status_counts[prediction.status] += 1
+        if self._observe_score is not None:
+            self._observe_score(score)
         self.seen += 1
         self._score_sum += score
         self._images.add(Path(im_file).resolve())
@@ -389,6 +392,7 @@ class DetectionMetrics(_RunMetrics):
         self.tp = np.zeros(len(self.names), dtype=np.int64)
         self.fp = np.zeros(len(self.names), dtype=np.int64)
         self.fn = np.zeros(len(self.names), dtype=np.int64)
+        self._observe_matches = None
 
     def update(
         self,
@@ -406,9 +410,8 @@ class DetectionMetrics(_RunMetrics):
         if not set(target_labels).union(prediction_labels).issubset(self.names):
             raise ValueError("Detection labels must belong to the evaluated classes")
         iou = _box_iou(target_boxes, prediction_boxes)
-        target_indices, prediction_indices = np.nonzero(
-            (iou >= self.match_iou) & (targets[:, None] == predictions[None, :])
-        )
+        equal = targets[:, None] == predictions[None, :]
+        target_indices, prediction_indices = np.nonzero((iou >= self.match_iou) & equal)
         order = np.lexsort((prediction_indices, target_indices, -iou[target_indices, prediction_indices]))
         matched_targets: set[int] = set()
         matched_predictions: set[int] = set()
@@ -417,6 +420,8 @@ class DetectionMetrics(_RunMetrics):
             if target not in matched_targets and prediction not in matched_predictions:
                 matched_targets.add(target)
                 matched_predictions.add(prediction)
+        if self._observe_matches is not None:
+            self._observe_matches((iou, equal, matched_targets, matched_predictions))
         for i, name in enumerate(self.names):
             true_positives = sum(targets[index] == name for index in matched_targets)
             self.tp[i] += true_positives
@@ -479,6 +484,7 @@ class GroundingMetrics(_RunMetrics):
         self._point_hits = np.zeros(len(self.names), dtype=np.int64)
         self._images: set[Path] = set()
         self.prediction_counts = dict.fromkeys(("zero", "one", "many"), 0)
+        self._observe_location = None
         self.dataset_metadata: dict[str, object] = {}
 
     def update(
@@ -516,6 +522,8 @@ class GroundingMetrics(_RunMetrics):
                 if count == 1:
                     point_hit = bool((locations >= box[:2]).all() and (locations <= box[2:]).all())
             self.prediction_counts[("zero", "one", "many")[min(count, 2)]] += 1
+        if self._observe_location is not None:
+            self._observe_location(iou if self.geometry == "box" else point_hit)
         self.support[index] += 1
         self._iou_sums[index] += iou
         self._hits[index] += iou >= np.asarray(self.thresholds)

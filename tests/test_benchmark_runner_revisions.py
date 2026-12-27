@@ -13,8 +13,10 @@ from ml_pipes import vlm
 
 @pytest.mark.parametrize("backend", ["bedrock", "transformers"])
 @pytest.mark.parametrize("task,dataset_name,revision", [("classify", "cifar10", 1), ("ground_box", "refcocog", 2)])
-def test_runners_save_config_and_task_revisions_before_inference(tmp_path, monkeypatch, backend, task, dataset_name, revision):
-    from benchmarks.src import run_bedrock, run_transformers
+def test_runners_save_config_and_task_revisions_before_inference(
+    tmp_path, monkeypatch, caplog, backend, task, dataset_name, revision,
+):
+    from benchmarks.src import generate_report, run_bedrock, run_transformers
 
     runner = run_bedrock if backend == "bedrock" else run_transformers
     rows = {"image": [Image.new("RGB", (2, 3), "red"), Image.new("RGB", (2, 3), "blue")], "label": [0, 1]}
@@ -100,8 +102,20 @@ def test_runners_save_config_and_task_revisions_before_inference(tmp_path, monke
         ))
         monkeypatch.setattr(runner, "RecordingModel", lambda *args, **kwargs: model)
 
+    def invalid_review(*args, **kwargs):
+        raise ValueError("Invalid review in another run")
+
+    monkeypatch.setattr(generate_report, "export_failure_tables", invalid_review)
     assert runner.main(["--config", str(config_path), "--prepared", str(prepared),
                         "--output", str(output), "--tasks", task, "--samples-per-task", "2"]) == 0
+    assert "Could not refresh failure analysis exports (Invalid review in another run)" in caplog.text
+    assert (output / "completed.json").is_file()
+    assert (output.parent.parent / "reports/metrics.csv").is_file()
+    with pytest.raises(ValueError, match="Invalid review in another run"):
+        generate_report.generate_report(output.parent)
+    findings = json.loads((output / f"{task}.failure-analysis.json").read_text())["samples"]
+    category = "wrong_label" if task == "classify" else "missed_object"
+    assert [row["checks"][category]["count"] for row in findings] == [0, 1]
     assert json.loads((output / "setup_snapshots/model.json").read_text()) == config
     assert json.loads((output / "config.json").read_text()) == {
         **config, "tasks": [task], "samples_per_task": 2,

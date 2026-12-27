@@ -186,6 +186,33 @@ def test_bedrock_benchmark_aborts_on_infrastructure_errors():
     assert usage_summary(model.generations, backend.index)["unmeasured_requests"] == 1
 
 
+def test_bedrock_journals_reply_without_output_before_pydantic_ai_rejects_it():
+    client = boto3.client("bedrock-runtime", region_name="ap-northeast-1",
+                          aws_access_key_id="test", aws_secret_access_key="test")
+    reply = {"ResponseMetadata": {"RequestId": "incomplete-reply", "HTTPStatusCode": 200},
+             "stopReason": "max_tokens", "usage": {"inputTokens": 2, "outputTokens": 4, "totalTokens": 6},
+             "metrics": {"latencyMs": 5}}
+    stubber = Stubber(client)
+    # The service model requires output. Queue a valid shape, then emulate the actual parsed reply.
+    stubber.add_response("converse", {**reply, "output": {
+        "message": {"role": "assistant", "content": [{"text": "unused"}]},
+    }})
+
+    def omit_output(parsed, **kwargs):
+        parsed.pop("output")
+
+    client.meta.events.register_first("after-call.bedrock-runtime.Converse", omit_output)
+    model = build_model({"temperature": 0, "max_new_tokens": 4}, client, "qwen.qwen3-vl-235b-a22b")
+    attempts = StringIO()
+    backend = InfrastructureCheckedBackend(PydanticAIBackend(model), StringIO(), attempts)
+    with stubber, pytest.raises(RuntimeError, match="Response has no 'output' field"):
+        Classify(backend, labels=["cat"])(np.zeros((2, 3, 3), dtype=np.uint8))
+    rows = [json.loads(line) for line in attempts.getvalue().splitlines()]
+    assert [row["event"] for row in rows] == ["sample", "started", "response", "error"]
+    assert rows[2]["provider_response"] == reply
+    assert not model.generations
+
+
 @pytest.mark.parametrize("succeeds", [True, False])
 def test_bedrock_correction_requests_include_all_usage_and_history(succeeds):
     client = boto3.client("bedrock-runtime", region_name="ap-northeast-1",
@@ -204,7 +231,8 @@ def test_bedrock_correction_requests_include_all_usage_and_history(succeeds):
     model = RecordingBedrockModel("qwen.qwen3-vl-235b-a22b", provider=BedrockProvider(bedrock_client=client),
                                   settings={"max_tokens": 4096})
     stream = StringIO()
-    backend = InfrastructureCheckedBackend(PydanticAIBackend(model, retries=2), stream)
+    attempts = StringIO()
+    backend = InfrastructureCheckedBackend(PydanticAIBackend(model, retries=2), stream, attempts)
     with stubber:
         task = Classify(backend, labels=["cat"])
         if succeeds:
@@ -217,6 +245,9 @@ def test_bedrock_correction_requests_include_all_usage_and_history(succeeds):
     assert backend.index == 1
     assert record["attempted_requests"] == usage["attempted_requests"] == 3
     assert len(record["generations"]) == usage["measured_requests"] == 3
+    raw = [row for line in attempts.getvalue().splitlines() if (row := json.loads(line))["event"] == "response"]
+    assert [row["attempt"] for row in raw] == [1, 2, 3]
+    assert raw[0]["provider_response"]["output"]["message"]["content"] == [{"text": "not JSON"}]
     assert usage["unmeasured_requests"] == 0
     assert usage["input_tokens"] == 300 and usage["output_tokens"] == 30
     assert usage["estimated_cost_complete"]
@@ -301,6 +332,10 @@ def test_resume_skips_completed_tasks_and_refuses_to_repeat_interrupted_requests
     with pytest.raises(ValueError, match="task spec differs"):
         remaining_tasks(tmp_path, config, manifest)
     path.write_bytes(original)
+    (tmp_path / "describe.attempts.jsonl").write_text('{"index":0,"attempt":1,"event":"started"}\n')
+    with pytest.raises(ValueError, match="interrupted request journal"):
+        remaining_tasks(tmp_path, config, manifest)
+    (tmp_path / "describe.attempts.jsonl").unlink()
     (tmp_path / "describe.jsonl").write_text('{"index":0}\n')
     with pytest.raises(ValueError, match="interrupted request journal"):
         remaining_tasks(tmp_path, config, manifest)

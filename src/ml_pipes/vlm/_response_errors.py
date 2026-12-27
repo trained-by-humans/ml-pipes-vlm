@@ -7,6 +7,18 @@ from .errors import (
 )
 
 
+def error_details(exc: Exception) -> list[dict]:
+    """Retain validation codes and field paths without copying rejected inputs."""
+    error = exc if isinstance(exc, ValidationError) else exc.__cause__
+    if not isinstance(error, ValidationError):
+        return []
+    return [
+        {"code": item["type"], "path": list(item["loc"]), "message": item["msg"],
+         **({"string_value": isinstance(item.get("input"), str)} if item["type"] == "literal_error" else {})}
+        for item in error.errors(include_url=False, include_context=False)
+    ]
+
+
 def validation_error(exc: ValidationError) -> InvalidModelResponseError:
     errors = exc.errors(include_url=False)
     if any(error["type"] == "json_invalid" for error in errors):

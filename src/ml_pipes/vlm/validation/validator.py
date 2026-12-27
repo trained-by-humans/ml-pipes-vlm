@@ -54,7 +54,8 @@ class BaseValidator:
 
     required_columns = ("image",)
 
-    def __init__(self, task, dataset: ValidationDataset, *, max_samples=None, verbose=True, cache_dir=None):
+    def __init__(self, task, dataset: ValidationDataset, *, max_samples=None, verbose=True, cache_dir=None,
+                 _observe_sample=None):
         _limit(max_samples)
         if isinstance(dataset, (str, bytes, Path, Mapping)) or not hasattr(dataset, "__iter__"):
             raise TypeError("dataset must be a loaded dataset yielding sample mappings")
@@ -63,6 +64,8 @@ class BaseValidator:
         self.max_samples = max_samples
         self.verbose = verbose
         self.cache_dir = cache_dir
+        self._observe_sample = _observe_sample
+        self._score_evidence = None
         self.sample_index = 0
         self.features = getattr(dataset, "features", None)
         if self.features is not None:
@@ -96,18 +99,24 @@ class BaseValidator:
             self.validate_sample(sample)
             self._timings["load"] += perf_counter() - last
             inference_started = perf_counter()
+            failure = None
             try:
                 prediction = self.predict_sample(sample)
             except (ModelExecutionError, InvalidModelResponseError) as exc:
                 prediction = None
+                failure = exc
                 self.metrics.failures.append({
                     "im_file": self.sample_path(sample), "type": type(exc).__name__, "message": str(exc),
                     **self.failure_context(sample),
                 })
             self._timings["inference"] += perf_counter() - inference_started
             metric_started = perf_counter()
+            if self._observe_sample is not None:
+                self._score_evidence = {"error": failure} if failure is not None else {}
             self.update_metrics(prediction, sample)
             self._timings["metrics"] += perf_counter() - metric_started
+            if self._observe_sample is not None:
+                self._observe_sample(index, sample, prediction is not None, self._score_evidence)
             if self.verbose:
                 print(f'\rValidated {self.metrics.seen} samples', end="", file=sys.stderr, flush=True)
             last = perf_counter()
@@ -201,6 +210,8 @@ class AnswerValidator(BaseValidator):
 
     def init_metrics(self):
         self.metrics = AnswerMetrics()
+        if self._observe_sample is not None:
+            self.metrics._observe_score = lambda score: self._score_evidence.update(answer=score)
 
     def validate_sample(self, sample):
         super().validate_sample(sample)
@@ -319,6 +330,8 @@ class DetectionValidator(BaseValidator):
         category = feature.get("category") if isinstance(feature, Mapping) else None
         self.names = _names(getattr(category, "feature", None), "objects.category")
         self.metrics = DetectionMetrics(self.names, match_iou=self.match_iou)
+        if self._observe_sample is not None:
+            self.metrics._observe_matches = lambda matches: self._score_evidence.update(detection=matches)
 
     def validate_sample(self, sample):
         super().validate_sample(sample)
@@ -353,6 +366,8 @@ class GroundingValidator(BaseValidator):
     def init_metrics(self):
         self.names = _names((self.features or {}).get("label"), "label")
         self.metrics = GroundingMetrics(self.names, geometry=self.task.geometry)
+        if self._observe_sample is not None:
+            self.metrics._observe_location = lambda score: self._score_evidence.update(grounding=score)
 
     def validate_sample(self, sample):
         super().validate_sample(sample)

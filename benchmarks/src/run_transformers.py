@@ -18,6 +18,7 @@ from .evaluation import (
     remaining_tasks, task_settings, usage_summary,
 )
 from .task_registry import DATASETS
+from .task_misses import save_findings
 
 
 def main(argv=None):
@@ -102,11 +103,14 @@ def main(argv=None):
         dataset_name = DATASETS[task_name]
         dataset = loaded[dataset_name]
         before = len(model.generations)
-        with (args.output / f"{task_name}.jsonl").open("w") as stream:
-            backend = RecordingBackend(vlm.PydanticAIBackend(model, retries=retries), stream)
+        findings = []
+        with ((args.output / f"{task_name}.jsonl").open("w") as stream,
+              (args.output / f"{task_name}.attempts.jsonl").open("w") as attempts):
+            backend = RecordingBackend(vlm.PydanticAIBackend(model, retries=retries), stream, attempts)
             settings = task_settings(task_name)
             started = perf_counter()
-            metrics = evaluate(task_name, backend, dataset, args.prepared.parent / "downloads")
+            metrics = evaluate(task_name, backend, dataset, args.prepared.parent / "downloads", findings=findings,
+                               frozen_samples=manifest["datasets"][dataset_name]["samples"])
             wall_seconds = perf_counter() - started
         if metrics.seen != config["samples_per_task"] or backend.index != metrics.seen:
             raise RuntimeError("Benchmark did not evaluate the requested number of samples")
@@ -127,9 +131,10 @@ def main(argv=None):
             "wall_seconds": wall_seconds, "shared_model_load_seconds": load_seconds,
             "usage": usage_summary(model.generations[before:], backend.attempted_requests),
         }
+        save_findings(args.output, task_name, findings)
         write_json(args.output / f"{task_name}.json", report)
         from .generate_report import generate_report
-        generate_report(args.output.parent)
+        generate_report(args.output.parent, strict_diagnostics=False)
         print(f"Completed {task_name}: {report['metrics']}; usage={report['usage']}", flush=True)
     write_json(args.output / "completed.json", {"completed_at": utc_now(), "tasks": config["tasks"]})
     return 0

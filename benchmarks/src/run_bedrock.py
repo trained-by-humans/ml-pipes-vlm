@@ -19,6 +19,7 @@ from .artifacts import (
     model_config_revision, provenance, revision_fields, save_run_setup, utc_now, write_json,
 )
 from .evaluation import RecordingBackend, evaluate, load_prepared, max_retries, remaining_tasks
+from .task_misses import save_findings
 from .task_registry import DATASETS
 
 
@@ -36,11 +37,26 @@ class RecordingBedrockModel(BedrockConverseModel):
         """Retain the transformed native schema without image bytes or credentials."""
         self.output_config = params.get("outputConfig")
 
+    def record_response(self, parsed, **kwargs):
+        if emit := getattr(self, "_attempt_event", None):
+            emit("response", {"provider_response": parsed, "output_config": self.output_config})
+
     async def request(self, messages, model_settings, model_request_parameters):
         self.attempted_requests += 1
         self.output_config = None
+        events = None
+        after_call = "after-call.bedrock-runtime.Converse"
+        if emit := getattr(self, "_attempt_event", None):
+            effective_settings = {**(self.settings or {}), **(model_settings or {})}
+            emit("started", {"effective_limit": effective_settings.get("max_tokens")})
+            events = self.client.meta.events
+            events.register(after_call, self.record_response)
         started = perf_counter()
-        response = await super().request(messages, model_settings, model_request_parameters)
+        try:
+            response = await super().request(messages, model_settings, model_request_parameters)
+        finally:
+            if events is not None:
+                events.unregister(after_call, self.record_response)
         if self.pricing is not None:
             estimated_cost = str(priced_usage(response.usage, self.pricing))
         else:
@@ -230,10 +246,14 @@ def main(argv=None):
     for task_name in tasks:
         print(f"Running {task_name}: {config['samples_per_task']} frozen samples on {config['model']}", flush=True)
         before = len(model.generations)
-        with (args.output / f"{task_name}.jsonl").open("w") as stream:
-            backend = InfrastructureCheckedBackend(vlm.PydanticAIBackend(model, output_mode=mode, retries=retries), stream)
+        findings = []
+        with ((args.output / f"{task_name}.jsonl").open("w") as stream,
+              (args.output / f"{task_name}.attempts.jsonl").open("w") as attempts):
+            backend = InfrastructureCheckedBackend(
+                vlm.PydanticAIBackend(model, output_mode=mode, retries=retries), stream, attempts)
             started = perf_counter()
-            metrics = evaluate(task_name, backend, loaded[DATASETS[task_name]], args.prepared.parent / "downloads")
+            metrics = evaluate(task_name, backend, loaded[DATASETS[task_name]], args.prepared.parent / "downloads",
+                               findings=findings, frozen_samples=manifest["datasets"][DATASETS[task_name]]["samples"])
             wall_seconds = perf_counter() - started
         if metrics.seen != config["samples_per_task"] or backend.index != metrics.seen:
             raise RuntimeError("Benchmark did not evaluate the requested number of samples")
@@ -253,9 +273,10 @@ def main(argv=None):
             "speed_ms_per_sample": metrics.speed, "elapsed_seconds": metrics.elapsed_seconds,
             "wall_seconds": wall_seconds, "usage": usage_summary(model.generations[before:], backend.attempted_requests),
         }
+        save_findings(args.output, task_name, findings)
         write_json(args.output / f"{task_name}.json", report)
         from .generate_report import generate_report
-        generate_report(args.output.parent)
+        generate_report(args.output.parent, strict_diagnostics=False)
         print(f"Completed {task_name}: {report['metrics']}; usage={report['usage']}", flush=True)
     write_json(args.output / "completed.json", {"completed_at": utc_now(), "tasks": config["tasks"]})
     return 0

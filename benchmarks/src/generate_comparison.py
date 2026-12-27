@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 from .artifacts import digest, run_config_path, save_svg, utc_now, write_json
 from .chart_style import next_color
+from .failure_analysis import export_failure_tables
 from .generate_charts import build_profiles, configure_plotting, draw_profile
 from .generate_report import MODEL_LABELS, TABLE_HEADER, comparison_table, load_task_reports, profile_label, summarize_task_report
 from .task_registry import AXES, task_spec_hashes
@@ -66,10 +67,12 @@ def generate_comparison(directory, names, output=None):
     if models[0]["color"] == models[1]["color"]:
         models[1]["color"] = next_color(models[1]["color"])
     output = Path(output or directory.parent / "reports/model-comparisons" / "--vs--".join(selected)).resolve()
+    output.mkdir(parents=True, exist_ok=True)
 
     def link(path):
         return quote(Path(relpath(path, output)).as_posix(), safe="/")
 
+    diagnostic_inputs = export_failure_tables(directory, output, reports, selected=set(selected))
     indexed = {(path.parent.name, report["task"]): (path, report) for path, report in reports}
     table = []
     for task, *_ in AXES:
@@ -118,7 +121,6 @@ def generate_comparison(directory, names, output=None):
     import numpy as np
 
     plt = configure_plotting()
-    output.mkdir(parents=True, exist_ok=True)
     fig, ax = plt.subplots(figsize=(8, 8), subplot_kw={"projection": "polar"})
     try:
         fig.subplots_adjust(left=.23, right=.77, bottom=.15, top=.77)
@@ -133,9 +135,12 @@ def generate_comparison(directory, names, output=None):
     finally:
         plt.close(fig)
     (output / "README.md").write_text("\n".join(lines))
-    sources = {path for path, _ in reports}
+    sources = {path for path, _ in reports} | diagnostic_inputs
     sources.update(run_config_path(directory / run) for run in selected)
     sources.update(path.with_suffix(".jsonl") for path, _ in reports if path.with_suffix(".jsonl").is_file())
+    artifacts = ["README.md", "comparison.png", "comparison.svg", "error.csv"]
+    if (output / "task-misses.csv").is_file():
+        artifacts.append("task-misses.csv")
     write_json(output / "manifest.json", {
         "generated_at": utc_now(), "models": models,
         "matplotlib_version": matplotlib.__version__, "numpy_version": np.__version__,
@@ -145,13 +150,13 @@ def generate_comparison(directory, names, output=None):
         "source_sha256": {
             **{f"benchmarks/src/{name}": digest(Path(__file__).with_name(name).read_bytes())
                for name in ("generate_comparison.py", "generate_charts.py", "generate_report.py", "chart_style.py",
-                            "task_registry.py", "artifacts.py")},
+                            "task_registry.py", "artifacts.py", "failure_analysis.py",
+                            "task_misses.py")},
             **task_spec_hashes(),
         },
         "inputs_sha256": {path.relative_to(directory).as_posix(): digest(path.read_bytes())
                           for path in sorted(sources)},
-        "artifacts_sha256": {name: digest((output / name).read_bytes())
-                             for name in ("README.md", "comparison.png", "comparison.svg")},
+        "artifacts_sha256": {name: digest((output / name).read_bytes()) for name in artifacts},
     })
     return output / "README.md"
 
