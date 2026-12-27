@@ -47,8 +47,22 @@ target description, and add optional context. The framework handles prompting
 and enforces the task's output structure, returning a Python result you can use
 in your application.
 
-Built-in validation helps you measure prediction quality on labeled datasets
-and compare models on your own data.
+- **Meticulously tuned tasks.** Small changes to prompts and schemas can
+  substantially affect accuracy. We benchmarked each change to optimize
+  prediction quality and token usage across models.
+- **Task-specific rules.** Valid JSON can still contain unsupported values or
+  inconsistent fields. Each task checks its own rules before returning a result.
+- **Automatic correction and recovery.** When a model returns an invalid
+  response, you can let it review the validation feedback and try again.
+- **Multiple images in a single request.** Sharing a prompt across multiple
+  images can substantially reduce token usage per image. Many newer models
+  support multiple attachments in one request. Grouping images poorly can
+  reduce accuracy.
+- **Ease of integration.** Pass typed Python results to other steps and check
+  pipeline input and output types before running the model.
+- **Flexible configuration.** Reuse the same task across hosted and local
+  models. Set output token limits, choose a structured-output mode, and
+  adjust supported provider settings such as temperature or reasoning effort.
 
 | Task                 | What it does                                                                    |
 |----------------------|---------------------------------------------------------------------------------|
