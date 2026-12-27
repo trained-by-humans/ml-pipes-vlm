@@ -190,6 +190,9 @@ def test_review_must_identify_a_unique_saved_item(tmp_path, task, category, deci
 
 @pytest.mark.parametrize("answer,votes,expected", [
     ("Yes, the windows are large.", ["yes"] * 8 + ["Yes", "no"], 1),
+    ("Yes the windows are large.", ["yes"] * 8 + ["Yes", "no"], 1),
+    ("No—the window is closed.", ["no"] * 9 + ["yes"], 1),
+    ("Nobody is there.", ["no"] * 9 + ["yes"], 0),
     ("Yes, the windows are large.", ["yes"] * 3 + ["no"] * 7, 0),
     ("Yes", ["yes"] * 9 + ["no"], 0),
 ])

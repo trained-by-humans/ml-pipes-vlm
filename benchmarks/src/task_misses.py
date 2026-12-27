@@ -44,7 +44,7 @@ DETECTION_CATEGORIES = (
     "wrong_label_and_poor_localization", "no_close_annotation",
 )
 CAPTION_LIMIT = "Write exactly one sentence of 10 to 15 words"
-YES_NO_EXTRA = re.compile(r"^(yes|no)[^\w\s]\s*\S", re.IGNORECASE)
+YES_NO_EXTRA = re.compile(r"^(yes|no)\W+[^\W_]", re.IGNORECASE)
 MISS_FLOOR = 0.1
 
 
