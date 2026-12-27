@@ -845,11 +845,12 @@ The report generators write separate diagnostic CSVs. During inference, a
 failed diagnostic export logs a warning and the runner continues. Standalone
 report generation raises the export error so it can be corrected.
 
-`error.csv` lists
-recorded response and execution errors, including rejected attempts followed
-by a retry. If the run stops during a retry, a recorded response followed by
-another attempt's start establishes that the earlier response was rejected.
-The interrupted attempt needs its own error evidence to appear in the table.
+`error.csv` lists recorded response and execution errors, including rejected
+attempts followed by a retry. If the run stops during a retry, a recorded
+response followed by another attempt's start establishes that the earlier
+response was rejected. The interrupted attempt needs its own error evidence
+to appear in the table. A terminal attempt error establishes the sample's
+failure even if the sample journal entry was never written.
 Sample IDs are blank when the frozen manifest cannot supply them.
 
 `task-misses.csv` aggregates the findings saved by task validation, with counts,

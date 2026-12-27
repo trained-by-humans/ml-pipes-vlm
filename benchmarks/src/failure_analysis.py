@@ -115,11 +115,15 @@ def task_errors(run, task, config, samples):
         if findings.get("journal_sha256") == digest(journal.read_bytes()):
             final_errors = {row["index"]: row["error"] for row in findings["samples"] if "error" in row}
     events = defaultdict(lambda: defaultdict(dict))
+    terminal_samples = set()
     for line, event in journal_rows(attempts_path, interrupted=not completed):
         phases = events[event["index"]][event["attempt"]]
         kind = event["event"]
+        terminal = kind == "error" and event.get("terminal") is True
+        if terminal:
+            terminal_samples.add(event["index"])
         # Keep the detailed rejection when the same attempt later becomes terminal.
-        if kind != "error" or "error" not in phases or not event.get("terminal"):
+        if not terminal or kind not in phases:
             phases[kind] = event
         if kind == "response":
             phases["response_line"] = line
@@ -128,6 +132,8 @@ def task_errors(run, task, config, samples):
         call_line, call = calls.get(index, (None, {}))
         error = call.get("error") or final_errors.get(index)
         accepted = "prediction" in call and error is None
+        failed = error is not None or index in terminal_samples
+        status = "recovered" if accepted else "terminal_failure" if failed else "interrupted"
         generations = call.get("generations", [])
         last = call.get("attempted_requests", len(generations))
         by_attempt = events[index]
@@ -151,7 +157,6 @@ def task_errors(run, task, config, samples):
                 item = {"type": "InvalidModelResponseError"}
             if item is None:
                 continue
-            status = "recovered" if accepted else "terminal_failure" if error else "interrupted"
             meta = phases.get("response_metadata", generation)
             response = phases.get("response", {})
             violations = item.get("violations", [])

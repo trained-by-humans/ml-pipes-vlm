@@ -48,6 +48,23 @@ def test_error_export_preserves_provider_stop_reason_on_interrupted_run(tmp_path
     assert error["generation_signals"] == "at_output_cap,output_limit_stop,incomplete_output"
 
 
+@pytest.mark.parametrize("partial_summary", [False, True])
+def test_terminal_event_sets_sample_status_without_a_final_summary(tmp_path, partial_summary):
+    events = [
+        {"index": 0, "attempt": 1, "event": "error", "type": "ResponseConstraintError"},
+        {"index": 0, "attempt": 2, "event": "error", "type": "ResponseSyntaxError",
+         "violations": [{"code": "json_invalid", "path": [], "message": "EOF while parsing"}]},
+        {"index": 0, "attempt": 2, "event": "error", "type": "InvalidModelResponseError", "terminal": True},
+    ]
+    (tmp_path / "classify.attempts.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
+    if partial_summary:
+        (tmp_path / "classify.jsonl").write_text('{"index":0,"attempted_requests":2}\n')
+    first, last = task_errors(tmp_path, "classify", {"model": "test"}, [])
+    assert first["sample_status"] == last["sample_status"] == "terminal_failure"
+    assert (last["attempt"], last["category"]) == (2, "syntax")
+    assert json.loads(last["details"]) == events[1]["violations"]
+
+
 @pytest.mark.parametrize("tokens,eos,message,signals", [
     (8, False, "EOF while parsing", "at_output_cap,incomplete_output"),
     (8, False, "expected value", "at_output_cap"),
