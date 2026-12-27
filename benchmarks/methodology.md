@@ -857,12 +857,13 @@ denominators, coverage and representative cases. Evaluator bugs require a fix
 in the evaluator and are outside this analysis.
 
 For findings that require image or referent review, supply optional
-`<task>.reviews.jsonl` records. Each record contains the zero-based sample
-`index`, `category`, a `subject` identifying the reviewed item (a zero-based
-index into the saved predictions for detection), a Boolean `confirmed` verdict,
-and a short `note`. The reviewed denominator
-includes both confirmed and dismissed cases. Reported candidates, such as
-boxes with no close annotation, have separate counts.
+`<task>.reviews.jsonl` records with a zero-based sample `index`, a `category`,
+an integer `subject`, a Boolean `confirmed` verdict, and a short `note`.
+Use the zero-based position of a returned box or location for hallucination
+reviews and `0` for a caption review. For an inconsistent grounding outcome,
+use the partner sample's index in an eligible pair of distinct expressions for
+the same image and target box. Each item or pair counts once whether the review
+confirms or dismisses the finding. Reported candidates have separate counts.
 
 ### Regenerate historical reports
 

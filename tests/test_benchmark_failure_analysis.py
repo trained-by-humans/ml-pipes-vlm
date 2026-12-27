@@ -9,6 +9,7 @@ from benchmarks.src.artifacts import digest, encoded, write_json
 from benchmarks.src.evaluation import RecordingBackend, RecordingModel, evaluate
 from benchmarks.src.failure_analysis import task_errors
 from benchmarks.src.task_misses import save_findings, summarize_misses
+from benchmarks.src.task_registry import DATASETS
 from ml_pipes.vlm import Classify, PydanticAIBackend, TransformersModel
 
 
@@ -132,12 +133,58 @@ def test_unmatched_box_is_only_a_candidate_until_reviewed(tmp_path, detection_re
               "note": "The box covers an empty floor."}
     (tmp_path / "detect.reviews.jsonl").write_text(json.dumps(review) + "\n")
     if type(subject) is not int or subject != 0:
-        with pytest.raises(ValueError, match="Invalid or duplicate review"):
+        with pytest.raises(ValueError, match="Invalid .*review"):
             list(summarize_misses(tmp_path, detection_report))
         return
     after = {row["category"]: row for row in summarize_misses(tmp_path, detection_report)}
     assert after["hallucinated_object"]["coverage"] == "reviewed"
     assert (after["hallucinated_object"]["count"], after["hallucinated_object"]["denominator"]) == (1, 1)
+
+
+@pytest.mark.parametrize("task,category,decisions,valid", [
+    ("describe", "caption_factuality_miss", [(0, 0)], True),
+    ("describe", "caption_factuality_miss", [(0, "another caption")], False),
+    ("describe", "caption_factuality_miss", [(0, 0), (0, 1)], False),
+    ("ground_box", "hallucinated_object", [(0, 0)], True),
+    ("ground_box", "hallucinated_object", [(1, 0)], False),
+    ("ground_box", "inconsistent_outcomes", [(0, 1)], True),
+    ("ground_box", "inconsistent_outcomes", [(1, 0)], True),
+    ("ground_box", "inconsistent_outcomes", [(0, 0)], False),
+    ("ground_box", "inconsistent_outcomes", [(0, 2)], False),
+    ("ground_box", "inconsistent_outcomes", [(0, 1), (1, 0)], False),
+])
+def test_review_must_identify_a_unique_saved_item(tmp_path, task, category, decisions, valid):
+    if task == "describe":
+        predictions = [{"description": "A cat sleeps."}]
+    else:
+        predictions = [
+            {"status": "found", "box": {"x1": 0, "y1": 0, "x2": 1, "y2": 1}},
+            {"status": "not_found", "box": None},
+            {"status": "not_found", "box": None},
+        ]
+    samples, calls, findings = [], [], []
+    for index, prediction in enumerate(predictions):
+        sample = {"index": index, "sample_id": 42 + index, "image_rgb_sha256": "other" if index == 2 else "same",
+                  "targets": {"text": f"expression {index}", "bbox": [0, 0, 2, 2]}}
+        samples.append(sample)
+        calls.append({"index": index, "prediction": prediction})
+        checks = {} if task == "describe" else {"missed_object": {"count": int(index != 0), "denominator": 1}}
+        findings.append({"index": index, "sample_id": sample["sample_id"], "accepted": True, "checks": checks})
+    identity = {"features": {}, "samples": samples}
+    fingerprint = digest(encoded(identity).encode())
+    write_json(tmp_path / "manifest.json", {"datasets": {DATASETS[task]: {**identity, "fingerprint_sha256": fingerprint}}})
+    (tmp_path / f"{task}.jsonl").write_text("".join(json.dumps(call) + "\n" for call in calls))
+    save_findings(tmp_path, task, findings)
+    report = {"task": task, "metrics": {"samples": len(samples)}, "dataset_fingerprint_sha256": fingerprint}
+    reviews = [{"index": index, "subject": subject, "category": category, "confirmed": False, "note": "Dismissed"}
+               for index, subject in decisions]
+    (tmp_path / f"{task}.reviews.jsonl").write_text("".join(json.dumps(review) + "\n" for review in reviews))
+    if not valid:
+        with pytest.raises(ValueError, match="Invalid .*review"):
+            list(summarize_misses(tmp_path, report))
+        return
+    row = next(row for row in summarize_misses(tmp_path, report) if row["category"] == category)
+    assert (row["count"], row["denominator"], row["coverage"]) == (0, 1, "reviewed")
 
 
 def test_post_backend_validation_error_uses_final_task_outcome(tmp_path):

@@ -156,6 +156,21 @@ def task_findings(run, report):
     return findings, calls, samples
 
 
+def _review_item(task, category, index, subject, prediction, partners):
+    if category == "inconsistent_outcomes":
+        if partners.get(index) == subject:
+            return tuple(sorted((index, subject)))
+        return None
+    if category == "caption_factuality_miss":
+        count = int(bool(prediction.get("description")))
+    elif task == "detect":
+        count = len(prediction.get("detections", ()))
+    else:
+        geometry = task.removeprefix("ground_")
+        count = len(prediction.get(f"{geometry}s", ())) + int(prediction.get(geometry) is not None)
+    return (index, subject) if 0 <= subject < count else None
+
+
 def summarize_misses(run, report):
     """Aggregate measured and reviewed evidence with their own denominators."""
     task = report["task"]
@@ -164,6 +179,7 @@ def summarize_misses(run, report):
     for row in findings:
         for category, check in row["checks"].items():
             measured[category].append((row, check))
+    partners = {}
     if findings and task.startswith("ground_"):
         groups = defaultdict(list)
         for row, sample in zip(findings, samples, strict=True):
@@ -175,6 +191,8 @@ def summarize_misses(run, report):
         for pair in groups.values():
             if len(pair) == 2 and pair[0][1] != pair[1][1]:
                 measured["inconsistent_outcome_candidates"].append((pair[0][0], _check(pair[0][2] != pair[1][2], 1)))
+                first, second = pair[0][0]["index"], pair[1][0]["index"]
+                partners[first], partners[second] = second, first
 
     reviewed = defaultdict(list)
     review_path = run / f"{task}.reviews.jsonl"
@@ -182,16 +200,17 @@ def summarize_misses(run, report):
         seen = set()
         for line in review_path.read_text().splitlines():
             review = json.loads(line)
-            index, category, subject = review["index"], review["category"], review["subject"]
-            key = (index, category, subject)
+            index, category, subject = review.get("index"), review.get("category"), review.get("subject")
             if (type(index) is not int or not 0 <= index < len(findings) or not findings[index]["accepted"]
-                    or category not in TASK_CATEGORIES[task] or category not in REVIEW_CATEGORIES
-                    or (task == "detect" and (type(subject) is not int
-                                             or not 0 <= subject < len(calls[index]["prediction"]["detections"])))
-                    or not isinstance(review["confirmed"], bool)
-                    or not isinstance(review.get("note"), str) or not review["note"].strip()
-                    or key in seen):
-                raise ValueError(f"Invalid or duplicate review in {review_path}: {key}")
+                    or not isinstance(category, str) or category not in TASK_CATEGORIES[task]
+                    or category not in REVIEW_CATEGORIES or type(subject) is not int
+                    or not isinstance(review.get("confirmed"), bool)
+                    or not isinstance(review.get("note"), str) or not review["note"].strip()):
+                raise ValueError(f"Invalid review in {review_path}: {(index, category, subject)}")
+            item = _review_item(task, category, index, subject, calls[index].get("prediction", {}), partners)
+            key = (category, item)
+            if item is None or key in seen:
+                raise ValueError(f"Invalid or duplicate review in {review_path}: {(index, category, subject)}")
             seen.add(key)
             reviewed[category].append((findings[index], review))
 
