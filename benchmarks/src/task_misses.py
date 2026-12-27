@@ -7,6 +7,8 @@ import re
 
 import numpy as np
 
+from ml_pipes.vlm.validation._vqa import score_answer
+
 from .artifacts import digest, encoded, write_json
 from .task_registry import DATASETS
 
@@ -112,8 +114,8 @@ def prediction_checks(task, prediction, sample, features, instruction, *, thresh
         }
         if not abstains and targets.get("answer_type") == "yes/no":
             prefix = YES_NO_EXTRA.match(answer.strip())
-            checks["extra_answer_text"] = _check(score == 0 and bool(prefix)
-                                                and set(votes) == {prefix[1].lower()}, 1)
+            checks["extra_answer_text"] = _check(score == 0 and prefix is not None
+                                                and score_answer(prefix[1], votes) == 1.0, 1)
         if isinstance(targets.get("answerable"), bool):
             checks["answerability_error"] = _check(abstains == targets["answerable"], 1)
         return checks

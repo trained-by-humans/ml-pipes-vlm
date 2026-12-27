@@ -8,9 +8,10 @@ from pydantic_ai.messages import ModelResponse, TextPart
 from benchmarks.src.artifacts import digest, encoded, write_json
 from benchmarks.src.evaluation import RecordingBackend, RecordingModel, evaluate
 from benchmarks.src.failure_analysis import task_errors
-from benchmarks.src.task_misses import save_findings, summarize_misses
+from benchmarks.src.task_misses import prediction_checks, save_findings, summarize_misses
 from benchmarks.src.task_registry import DATASETS
 from ml_pipes.vlm import Classify, PydanticAIBackend, TransformersModel
+from ml_pipes.vlm.validation._vqa import score_answer
 
 
 def test_historical_export_only_includes_recorded_errors(tmp_path):
@@ -185,6 +186,22 @@ def test_review_must_identify_a_unique_saved_item(tmp_path, task, category, deci
         return
     row = next(row for row in summarize_misses(tmp_path, report) if row["category"] == category)
     assert (row["count"], row["denominator"], row["coverage"]) == (0, 1, "reviewed")
+
+
+@pytest.mark.parametrize("answer,votes,expected", [
+    ("Yes, the windows are large.", ["yes"] * 8 + ["Yes", "no"], 1),
+    ("Yes, the windows are large.", ["yes"] * 3 + ["no"] * 7, 0),
+    ("Yes", ["yes"] * 9 + ["no"], 0),
+])
+def test_extra_vqa_text_uses_full_consensus_on_prefix(answer, votes, expected):
+    score = score_answer(answer, votes)
+    checks = prediction_checks(
+        "answer", {"status": "answered", "answer": answer}, {"targets": {"answer_type": "yes/no", "answers": votes}},
+        {}, "", threshold=None, scored={"answer": score},
+    )
+    assert checks["extra_answer_text"] == {"count": expected, "denominator": 1}
+    assert checks["zero_agreement"]["count"] == int(score == 0)
+    assert checks["full_agreement"]["count"] == int(score == 1)
 
 
 def test_post_backend_validation_error_uses_final_task_outcome(tmp_path):

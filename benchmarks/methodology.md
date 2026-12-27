@@ -856,6 +856,10 @@ Sample IDs are blank when the frozen manifest cannot supply them.
 denominators, coverage and representative cases. Evaluator bugs require a fix
 in the evaluator and are outside this analysis.
 
+The VQA extra-answer-text check counts zero-credit yes/no responses whose
+leading yes or no would earn full credit under the same consensus scorer. The
+benchmark score uses the complete answer.
+
 For findings that require image or referent review, supply optional
 `<task>.reviews.jsonl` records with a zero-based sample `index`, a `category`,
 an integer `subject`, a Boolean `confirmed` verdict, and a short `note`.
