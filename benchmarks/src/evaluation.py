@@ -7,6 +7,7 @@ import json
 from time import perf_counter
 
 from ml_pipes import vlm
+from ml_pipes.vlm._response_errors import error_details
 
 from .artifacts import (
     check_run_setup, digest, encoded, revision_fields, run_config_path,
@@ -27,16 +28,15 @@ def _serialize_attempt(value):
 class RecordingModel(vlm.TransformersModel):
     """Observe the existing adapter before PydanticAI parses the response."""
 
-    def __init__(self, *args, tokenizer_revision=None, **kwargs):
+    def __init__(self, *args, **kwargs):
         self.generations = []
         self.attempted_requests = 0
-        self.tokenizer_revision = tokenizer_revision
         super().__init__(*args, **kwargs)
 
     def _generate(self, messages, info):
         self.attempted_requests += 1
         if emit := getattr(self, "_attempt_event", None):
-            emit("started", {"tokenizer_revision": self.tokenizer_revision})
+            emit("started", {})
         started = perf_counter()
         response = super()._generate(messages, info)
         self.generations.append({
@@ -166,7 +166,6 @@ class ReplayBackend:
         if len(request.images) != 1:
             raise ValueError("Benchmark replay requires one image per request")
         record = next(self.records)
-        self.last_call = record
         if encoded(request.prediction_spec.schema) != encoded(record["response_schema"]) or request.instruction != record["instruction"]:
             raise ValueError("Replay task instructions/schema differ from the baseline")
         if "error" in record:
@@ -211,7 +210,10 @@ def evaluate(task_name, backend, dataset, cache, *, findings=None, frozen_sample
             frozen = frozen_samples[index] if frozen_samples is not None else sample_record(sample, index)
             checks = prediction_checks(task_name, call["prediction"], frozen, features, call["instruction"],
                                        threshold=spec.match_iou, scored=scored) if accepted else {}
-            findings.append({"index": index, "sample_id": frozen["sample_id"], "accepted": accepted, "checks": checks})
+            row = {"index": index, "sample_id": frozen["sample_id"], "accepted": accepted, "checks": checks}
+            if (error := scored.get("error")) is not None and "error" not in call:
+                row["error"] = {"type": type(error).__name__, "violations": error_details(error)}
+            findings.append(row)
 
         options["_observe_sample"] = observe
     return task.val(**options)

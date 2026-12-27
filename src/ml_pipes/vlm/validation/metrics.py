@@ -374,25 +374,6 @@ def _box_iou(first: np.ndarray, second: np.ndarray) -> np.ndarray:
     return np.divide(intersection, union, out=np.zeros_like(intersection), where=union > 0)
 
 
-def _detection_matches(target_boxes, prediction_boxes, target_labels, prediction_labels, threshold):
-    iou = _box_iou(target_boxes, prediction_boxes)
-    equal = np.asarray(target_labels)[:, None] == np.asarray(prediction_labels)[None, :]
-    target_indices, prediction_indices = np.nonzero((iou >= threshold) & equal)
-    order = np.lexsort((prediction_indices, target_indices, -iou[target_indices, prediction_indices]))
-    matched_targets: set[int] = set()
-    matched_predictions: set[int] = set()
-    for index in order:
-        target, prediction = int(target_indices[index]), int(prediction_indices[index])
-        if target not in matched_targets and prediction not in matched_predictions:
-            matched_targets.add(target)
-            matched_predictions.add(prediction)
-    return iou, equal, matched_targets, matched_predictions
-
-
-def _point_in_box(point, box):
-    return bool((point >= box[:2]).all() and (point <= box[2:]).all())
-
-
 class DetectionMetrics(_RunMetrics):
     """Class-aware one-to-one box matching at one IoU threshold.
 
@@ -428,10 +409,19 @@ class DetectionMetrics(_RunMetrics):
             raise ValueError("Each label must have exactly one box")
         if not set(target_labels).union(prediction_labels).issubset(self.names):
             raise ValueError("Detection labels must belong to the evaluated classes")
-        matches = _detection_matches(target_boxes, prediction_boxes, targets, predictions, self.match_iou)
-        _, _, matched_targets, matched_predictions = matches
+        iou = _box_iou(target_boxes, prediction_boxes)
+        equal = targets[:, None] == predictions[None, :]
+        target_indices, prediction_indices = np.nonzero((iou >= self.match_iou) & equal)
+        order = np.lexsort((prediction_indices, target_indices, -iou[target_indices, prediction_indices]))
+        matched_targets: set[int] = set()
+        matched_predictions: set[int] = set()
+        for index in order:
+            target, prediction = int(target_indices[index]), int(prediction_indices[index])
+            if target not in matched_targets and prediction not in matched_predictions:
+                matched_targets.add(target)
+                matched_predictions.add(prediction)
         if self._observe_matches is not None:
-            self._observe_matches(matches)
+            self._observe_matches((iou, equal, matched_targets, matched_predictions))
         for i, name in enumerate(self.names):
             true_positives = sum(targets[index] == name for index in matched_targets)
             self.tp[i] += true_positives
@@ -530,7 +520,7 @@ class GroundingMetrics(_RunMetrics):
                 ):
                     raise ValueError("Grounding predictions require finite points inside the image")
                 if count == 1:
-                    point_hit = _point_in_box(locations[0], box)
+                    point_hit = bool((locations >= box[:2]).all() and (locations <= box[2:]).all())
             self.prediction_counts[("zero", "one", "many")[min(count, 2)]] += 1
         if self._observe_location is not None:
             self._observe_location(iou if self.geometry == "box" else point_hit)

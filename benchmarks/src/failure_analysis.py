@@ -1,21 +1,12 @@
-"""Derive benchmark diagnostics from journals and frozen samples."""
+"""Export recorded benchmark diagnostics."""
 from __future__ import annotations
 
 from collections import defaultdict
 import csv
-from functools import lru_cache
 import json
 
-from pydantic_ai._utils import strip_markdown_fences
-from pydantic_core import from_json
-
-from ml_pipes.vlm import InvalidModelResponseError
-from ml_pipes.vlm._response_errors import error_details
-from ml_pipes.vlm._schemas import (
-    answer_spec, attributes_spec, classification_spec, description_spec, detection_spec, grounding_spec,
-)
-
-from .artifacts import encoded, run_config_path
+from .artifacts import digest, run_config_path
+from .task_misses import summarize_misses
 from .task_registry import DATASETS
 
 ERROR_CATEGORIES = {
@@ -29,6 +20,8 @@ ERROR_FIELDS = (
     "run", "model", "task", "sample_index", "sample_id", "attempt", "category", "sample_status",
     "source", "response", "error_type", "details", "generation_signals",
 )
+MISS_FIELDS = ("run", "model", "task", "category", "unit", "count", "denominator", "rate",
+               "coverage", "source", "sample_id", "example", "review_note")
 COORDINATES = {"x", "y", "x1", "x2", "y1", "y2"}
 
 
@@ -46,60 +39,13 @@ def journal_rows(path, *, interrupted=False):
             yield number, row
 
 
-@lru_cache(maxsize=64)
-def archived_spec(task, schema_text):
-    """Reconstruct only the task contracts that still match their saved schema."""
-    schema = json.loads(schema_text)
-    try:
-        props = schema["properties"]
-        if task.startswith("ground_"):
-            spec = grounding_spec(task.removeprefix("ground_"), single_target="status" in props)
-        elif task == "detect":
-            labels = schema["$defs"]["DetectedInstance"]["properties"]["label"]
-            spec = detection_spec(dict.fromkeys(labels.get("enum", [labels.get("const")])))
-        elif task == "attributes":
-            groups = schema["$defs"]["AttributeValues"]["properties"]
-            spec = attributes_spec({name: dict.fromkeys(field.get("enum", [field.get("const")]))
-                                    for name, field in groups.items()})
-        elif task == "classify":
-            labels = props["labels"]["items"]
-            spec = classification_spec(dict.fromkeys(labels.get("enum", [labels.get("const")])), multiple=False)
-        elif task == "answer":
-            spec = answer_spec()
-        elif task == "describe":
-            spec = description_spec()
-        else:
-            return None
-    except (KeyError, TypeError, ValueError):
-        return None
-    return spec if spec.schema == schema else None
-
-
-def reconstruct_error(task, call, generation, mode):
-    text = generation.get("raw_text")
-    if mode != "prompted" or not isinstance(text, str) or not text.strip():
-        return None
-    try:
-        value = from_json(strip_markdown_fences(text))
-    except ValueError as exc:
-        return {"type": "ResponseSyntaxError", "violations": [
-            {"code": "json_invalid", "path": [], "message": str(exc)}]}
-    schema = call.get("response_schema")
-    if schema is not None and (spec := archived_spec(task, encoded(schema))) is not None:
-        try:
-            spec.validate(value)
-        except InvalidModelResponseError as exc:
-            return {"type": type(exc).__name__, "violations": error_details(exc)}
-    return None
-
-
-def _signals(meta, tokens, raw, config, violations):
+def _signals(meta, tokens, raw, limit, violations):
     provider = raw.get("provider_response", {})
     reason = provider.get("stopReason") or meta.get("provider_reason")
     finish = meta.get("finish_reason")
     usage = provider.get("usage", {})
     output = tokens.get("output_tokens", usage.get("outputTokens", meta.get("output_tokens")))
-    limit = tokens.get("effective_limit", config.get("max_new_tokens"))
+    limit = tokens.get("effective_limit", limit)
     signals = []
     if isinstance(output, int) and isinstance(limit, int) and output >= limit:
         signals.append("at_output_cap")
@@ -125,7 +71,9 @@ def _signals(meta, tokens, raw, config, violations):
             continue
         if path[-1] in COORDINATES and code in {"greater_than_equal", "less_than_equal"}:
             signals.append("out_of_bounds_coordinate")
-        if code == "literal_error" and (path[0] in ("labels", "attributes") or path[-1] == "label"):
+        if code == "literal_error" and detail.get("string_value") and (
+            path[0] in ("labels", "attributes") or path[-1] == "label"
+        ):
             signals.append("out_of_vocabulary_value")
     return list(dict.fromkeys(signals))
 
@@ -138,15 +86,15 @@ def _category(error, meta, mode, signals):
         return "refusal"
     if cause == "ContentFilterError" or "provider_filtering" in signals:
         return "provider_filtering"
-    if category := ERROR_CATEGORIES.get(error["type"]):
-        return category
     channels = meta.get("channels")
-    if channels is not None:
+    if channels is not None and error["type"] != "ModelExecutionError":
         if "tool-call" in channels and "text" not in channels and mode == "prompted":
             return "unexpected_response_channel"
         if set(channels) <= {"thinking"}:
             return "empty_response"
-    return "unknown_response_failure"
+        if set(channels) <= {"text", "thinking"} and meta.get("has_text") is False:
+            return "empty_response"
+    return ERROR_CATEGORIES.get(error["type"], "unknown_response_failure")
 
 
 def task_errors(run, task, config, samples):
@@ -156,6 +104,12 @@ def task_errors(run, task, config, samples):
     attempts_path = run / f"{task}.attempts.jsonl"
     calls = {row["index"]: (line, row) for line, row in journal_rows(journal, interrupted=not completed)
              if "index" in row}
+    findings_path = run / f"{task}.failure-analysis.json"
+    final_errors = {}
+    if calls and findings_path.is_file():
+        findings = json.loads(findings_path.read_text())
+        if findings.get("journal_sha256") == digest(journal.read_bytes()):
+            final_errors = {row["index"]: row["error"] for row in findings["samples"] if "error" in row}
     events = defaultdict(lambda: defaultdict(dict))
     for line, event in journal_rows(attempts_path, interrupted=not completed):
         phases = events[event["index"]][event["attempt"]]
@@ -168,33 +122,37 @@ def task_errors(run, task, config, samples):
 
     for index in sorted(calls.keys() | events.keys()):
         call_line, call = calls.get(index, (None, {}))
-        error = call.get("error")
-        accepted = "prediction" in call
+        error = call.get("error") or final_errors.get(index)
+        accepted = "prediction" in call and error is None
         generations = call.get("generations", [])
         last = call.get("attempted_requests", len(generations))
         by_attempt = events[index]
         sample_events = by_attempt.get(None, {})
         mode = sample_events.get("sample", {}).get("output_mode") or config.get("output_mode", "prompted")
         active = by_attempt.keys() - {None}
+        last_started = max((attempt for attempt in active if "started" in by_attempt[attempt]), default=0)
         if (error and not last) or "error" in sample_events:
             active.add(None)
-        for attempt in sorted(active | set(range(1, last + 1)), key=lambda value: value or 0):
+        if error and last:
+            active.add(last)
+        for attempt in sorted(active, key=lambda value: value or 0):
             phases = by_attempt.get(attempt, {})
             item = phases.get("error")
-            source = "recorded"
             generation = generations[attempt - 1] if attempt and attempt <= len(generations) else {}
             if item is None and error and (attempt or 0) == last:
                 item = error
-            if item is None and (accepted or error) and generation and attempt < last:
-                item = reconstruct_error(task, call, generation, mode) or {"type": "InvalidModelResponseError"}
-                source = "reconstructed" if item["type"] in ERROR_CATEGORIES else "unavailable"
+            if (item is None and attempt and attempt < last_started
+                    and ("response" in phases or "response_metadata" in phases)):
+                # A new request confirms the earlier response was rejected, even if there was no error hook.
+                item = {"type": "InvalidModelResponseError"}
             if item is None:
                 continue
             status = "recovered" if accepted else "terminal_failure" if error else "interrupted"
             meta = phases.get("response_metadata", generation)
             response = phases.get("response", {})
             violations = item.get("violations", [])
-            signals = _signals(meta, phases.get("tokens", {}), response, config, violations)
+            limit = phases.get("started", {}).get("effective_limit", config.get("max_new_tokens"))
+            signals = _signals(meta, phases.get("tokens", {}), response, limit, violations)
             reference = ""
             if "response_line" in phases:
                 reference = f"{run.name}/{attempts_path.name}#L{phases['response_line']}"
@@ -204,9 +162,9 @@ def task_errors(run, task, config, samples):
             if attempt is None and category == "unknown_response_failure":
                 category = "request_preparation_error"
             yield {"run": run.name, "model": config.get("model", run.name), "task": task, "sample_index": index,
-                   "sample_id": samples[index]["sample_id"] if index < len(samples) else index,
+                   "sample_id": samples[index].get("sample_id") if 0 <= index < len(samples) else None,
                    "attempt": attempt, "category": category,
-                   "sample_status": status, "source": source, "response": reference,
+                   "sample_status": status, "source": "recorded", "response": reference,
                    "error_type": item["type"], "details": json.dumps(violations) if violations else "",
                    "generation_signals": ",".join(signals)}
 
@@ -218,10 +176,12 @@ def write_csv(path, fields, rows):
         writer.writerows(rows)
 
 
-def export_errors(directory, output):
+def export_errors(directory, output, *, selected=None):
     rows = []
     for run in sorted(directory.iterdir()):
         if not run.is_dir() or not run_config_path(run).is_file():
+            continue
+        if selected is not None and run.name not in selected:
             continue
         config = json.loads(run_config_path(run).read_text())
         manifest = run / "manifest.json"
@@ -231,3 +191,21 @@ def export_errors(directory, output):
             rows.extend(task_errors(run, task, config, samples))
     write_csv(output / "error.csv", ERROR_FIELDS, rows)
     return rows
+
+
+def export_failure_tables(directory, output, reports, *, selected=None):
+    """Collect diagnostic CSVs and return the inputs used to generate them."""
+    errors = export_errors(directory, output, selected=selected)
+    misses = ({**row, "model": report["model"]}
+              for path, report in reports for row in summarize_misses(path.parent, report))
+    write_csv(output / "task-misses.csv", MISS_FIELDS, misses)
+
+    tasks = {(directory / error["run"], error["task"]) for error in errors}
+    tasks.update((path.parent, report["task"]) for path, report in reports)
+    sources = set()
+    for run, task in tasks:
+        candidates = (run_config_path(run), run / "manifest.json", run / f"{task}.jsonl",
+                      run / f"{task}.attempts.jsonl", run / f"{task}.failure-analysis.json",
+                      run / f"{task}.reviews.jsonl")
+        sources.update(path for path in candidates if path.is_file())
+    return sources

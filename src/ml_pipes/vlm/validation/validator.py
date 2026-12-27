@@ -99,10 +99,12 @@ class BaseValidator:
             self.validate_sample(sample)
             self._timings["load"] += perf_counter() - last
             inference_started = perf_counter()
+            failure = None
             try:
                 prediction = self.predict_sample(sample)
             except (ModelExecutionError, InvalidModelResponseError) as exc:
                 prediction = None
+                failure = exc
                 self.metrics.failures.append({
                     "im_file": self.sample_path(sample), "type": type(exc).__name__, "message": str(exc),
                     **self.failure_context(sample),
@@ -110,7 +112,7 @@ class BaseValidator:
             self._timings["inference"] += perf_counter() - inference_started
             metric_started = perf_counter()
             if self._observe_sample is not None:
-                self._score_evidence = {}
+                self._score_evidence = {"error": failure} if failure is not None else {}
             self.update_metrics(prediction, sample)
             self._timings["metrics"] += perf_counter() - metric_started
             if self._observe_sample is not None:

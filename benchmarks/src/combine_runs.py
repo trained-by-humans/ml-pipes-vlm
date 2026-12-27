@@ -15,7 +15,6 @@ from .artifacts import (
     run_setup_directory, save_run_setup, utc_now, write_json,
 )
 from .evaluation import ReplayBackend, evaluate, load_prepared
-from .task_misses import save_findings
 from .task_registry import DATASETS
 
 TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens",
@@ -194,21 +193,8 @@ def combine(sources, prepared, output):
         calls = [{**row, "index": row["index"] + segment["offset"]}
                  for segment in segments for row in segment["records"][task]]
         (output / f"{task}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in calls))
-        for suffix in ("attempts", "reviews"):
-            filename = f"{task}.{suffix}.jsonl"
-            paths = [(segment["source"] / filename, segment["offset"]) for segment in segments]
-            if any(path.is_file() for path, _ in paths):
-                with (output / filename).open("w") as out:
-                    for path, offset in paths:
-                        if path.is_file():
-                            for line in path.read_text().splitlines():
-                                row = json.loads(line)
-                                row["index"] += offset
-                                out.write(json.dumps(row) + "\n")
         started = perf_counter()
-        findings = []
-        metrics = evaluate(task, ReplayBackend(calls), loaded[DATASETS[task]], prepared.parent / "downloads",
-                           findings=findings, frozen_samples=manifest["datasets"][DATASETS[task]]["samples"])
+        metrics = evaluate(task, ReplayBackend(calls), loaded[DATASETS[task]], prepared.parent / "downloads")
         if metrics.seen != config["samples_per_task"]:
             raise RuntimeError("Rescoring did not cover the full suite")
         source_reports = [segment["reports"][task] for segment in segments]
@@ -235,7 +221,6 @@ def combine(sources, prepared, output):
         }
         # No model is loaded for assembly; setup timings remain in the sources.
         report.pop("shared_model_load_seconds", None)
-        save_findings(output, task, findings)
         write_json(output / f"{task}.json", report)
         print(f"Combined {task}: {report['metrics']}", flush=True)
     write_json(output / "completed.json", {"completed_at": utc_now(), "tasks": config["tasks"]})

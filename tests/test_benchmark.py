@@ -398,6 +398,9 @@ def test_report_repeats_the_same_observations_in_model_and_task_views(tmp_path):
 
     assert len(generate_report(runs)) == 14
     page = (tmp_path / "README.md").read_text()
+    assert "Response errors and task misses" not in page
+    assert (tmp_path / "reports/error.csv").is_file()
+    assert (tmp_path / "reports/task-misses.csv").is_file()
     detail_rows = [line for line in page.splitlines() if re.match(r"\| (first|second) \|", line)]
     assert len(detail_rows) == 28
     assert len(set(detail_rows)) == 14
@@ -563,6 +566,9 @@ def test_local_comparison_selects_only_two_models_and_preserves_overview(compari
     page = (output / "README.md").read_text()
     assert page.startswith("# Qwen3-VL-235B vs Qwen3-VL-2B")
     assert "Gemma" not in page
+    assert "## Failure analysis" not in page
+    assert (output / "error.csv").is_file()
+    assert (output / "task-misses.csv").is_file()
     rows = [line for line in page.splitlines() if line.startswith(("| Qwen/", "| qwen."))]
     assert len(rows) == 2 * len(TASKS)
     assert "| 2 | Top-1 Acc 10% | 50% (50%) | 1 | 10 | 2,050 | — | 1 |" in page

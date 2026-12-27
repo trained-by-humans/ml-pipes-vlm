@@ -84,6 +84,8 @@ class PydanticAIBackend:
                 emit("response_metadata", {"finish_reason": response.finish_reason,
                                           "provider_reason": details.get("finish_reason"),
                                           "refusal": details.get("refusal"),
+                                          "has_text": any(isinstance(part, messages.TextPart) and part.content.strip()
+                                                          for part in response.parts),
                                           "channels": [part.part_kind for part in response.parts]})
             return response
 

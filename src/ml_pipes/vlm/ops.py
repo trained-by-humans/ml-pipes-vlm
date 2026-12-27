@@ -334,11 +334,10 @@ class ClassifyMultiLabel(_Task):
         return self._contract(upstream_annotation, ClassificationPrediction)
 
 
-def _pixel_box(box: Mapping[str, float], size: tuple[int, int]) -> tuple[float, float, float, float]:
-    width, height = size
+def _pixel_box(box: Mapping[str, float], image: ImagePayload) -> tuple[float, float, float, float]:
     return (
-        box["x1"] * width, box["y1"] * height,
-        box["x2"] * width, box["y2"] * height,
+        box["x1"] * image.width, box["y1"] * image.height,
+        box["x2"] * image.width, box["y2"] * image.height,
     )
 
 
@@ -395,7 +394,7 @@ class Detect(_Task):
     def _result(image: ImagePayload, prediction: _Prediction) -> DetectionPrediction:
         detections = prediction["detections"]
         return DetectionPrediction(
-            boxes=[_pixel_box(item["box"], image.size) for item in detections],
+            boxes=[_pixel_box(item["box"], image) for item in detections],
             labels=tuple(item["label"] for item in detections),
             image_size=image.size,
         )
@@ -487,7 +486,7 @@ class Ground(_Task):
         boxes = (box,) if box is not None else prediction.get("boxes", ())
         points = (point,) if point is not None else prediction.get("points", ())
         return GroundingPrediction(
-            boxes=tuple(_pixel_box(box, image.size) for box in boxes),
+            boxes=tuple(_pixel_box(box, image) for box in boxes),
             image_size=image.size,
             geometry=self.geometry,
             points=tuple(

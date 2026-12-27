@@ -127,9 +127,6 @@ def test_combination_rescores_failures_without_requests_and_preserves_original_u
     calls = [json.loads(line) for line in (output / "classify.jsonl").read_text().splitlines()]
     assert [row["index"] for row in calls] == [0, 1, 2]
     assert calls[1]["error"]["type"] == "ResponseSyntaxError"
-    findings = json.loads((output / "classify.failure-analysis.json").read_text())["samples"]
-    assert [row["accepted"] for row in findings] == [True, False, True]
-    assert sum(row["checks"].get("wrong_label", {}).get("count", 0) for row in findings) == 1
     for index, source in enumerate(sources):
         assert (output / f"segments/{index:03d}/classify.jsonl").read_bytes() == (source / "classify.jsonl").read_bytes()
 

@@ -78,8 +78,7 @@ def main(argv=None):
     weights = AutoModelForImageTextToText.from_pretrained(
         config["model"], dtype=getattr(torch, config["dtype"]), **options,
     ).to(device)
-    model = RecordingModel(weights, processor, model_name=config["model"], max_new_tokens=config["max_new_tokens"],
-                           tokenizer_revision=config["checkpoint_revision"])
+    model = RecordingModel(weights, processor, model_name=config["model"], max_new_tokens=config["max_new_tokens"])
     load_seconds = perf_counter() - started
     model_metadata = {
         "load_seconds": load_seconds, "config": weights.config.to_dict(),

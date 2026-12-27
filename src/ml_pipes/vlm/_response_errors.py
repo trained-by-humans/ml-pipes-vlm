@@ -13,8 +13,9 @@ def error_details(exc: Exception) -> list[dict]:
     if not isinstance(error, ValidationError):
         return []
     return [
-        {"code": item["type"], "path": list(item["loc"]), "message": item["msg"]}
-        for item in error.errors(include_url=False, include_context=False, include_input=False)
+        {"code": item["type"], "path": list(item["loc"]), "message": item["msg"],
+         **({"string_value": isinstance(item.get("input"), str)} if item["type"] == "literal_error" else {})}
+        for item in error.errors(include_url=False, include_context=False)
     ]
 
 

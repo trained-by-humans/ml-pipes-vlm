@@ -284,9 +284,12 @@ repair, coordinate inference or schema relaxation.
 If all attempts fail, the sample follows the ordinary validation failure
 policy. The terminal exception describes the final failed attempt, as
 documented in the [response error guide](../docs/model-backends.md#response-errors). The journal
-retains every returned generation and the attempted-request count, including
-failed attempts. Usage and timing cover the whole conversation; see the
-[Table field guide](README.md#table-field-guide) for reporting definitions.
+retains each generation and the attempted-request count. New runs flush
+attempt starts and original provider responses or local token IDs and decoded
+text to the task's attempt journal before output validation or retry. Sample
+indexes and attempt numbers identify the evidence. Usage and timing cover the
+whole conversation. See the [Table field guide](README.md#table-field-guide)
+for reporting definitions.
 The [backend guide](../docs/model-backends.md#output-modes-and-retries)
 describes the underlying retry API.
 
@@ -437,17 +440,19 @@ tokenizer. The pinned datasets library checks its remote metadata even when
 the JAR is cached, so `HF_HUB_OFFLINE` and `HF_DATASETS_OFFLINE` must remain
 unset or zero for that step. Local model loading can still use `--offline`.
 
-Both runners support `--resume` at a task boundary: rerun the original
-inference command with the same model config, task selection, sample count,
-prepared data and output directory,
-adding `--resume`. They verify the saved configuration, dataset manifest,
-completed sample indices and model settings. Complete tasks are retained;
-nonempty journals for unfinished tasks prevent automatic resumption, so a
-partly evaluated task is never silently repeated.
+Both runners use the completed task report as the resume checkpoint. Once
+validation finishes, they save task findings and write the report. Rerun the
+original command with `--resume` and the same model config, task selection,
+sample count, prepared data and output directory. The runners verify the saved
+configuration, dataset manifest, completed sample indexes and model settings,
+then retain completed tasks and continue untouched tasks. A nonempty sample or
+attempt journal for an unfinished task blocks resumption in that run directory.
 
-Original metadata is retained. `continuations/<timestamp>/` records the
-continuation's environment, source hashes, model metadata and selected tasks,
-and new task reports reference that environment. Scorer setup interruptions
+Each run records its code and package versions in `environment.json`. A resume
+keeps that record and adds the continuation's environment, source hashes, model
+metadata and selected tasks under `continuations/<timestamp>/`. Task reports
+reference their execution environment and record the saved model-config and
+task-spec revisions. Scorer setup interruptions
 before inference add no model requests or scored failures. Both runners
 support `--tasks TASK ...` for a selected-task run in a fresh output directory;
 retain artifacts from both invocations if using this alternative.
@@ -834,7 +839,32 @@ uses the same formatting and usage accounting as the main report, with links
 back to the selected source results. The manifest records selected runs, original
 scores, rendering versions, source and input hashes, and generated file hashes.
 
+### Failure analysis exports
+
+The report generators write separate diagnostic CSVs. `error.csv` lists
+recorded response and execution errors, including rejected attempts followed
+by a retry. If the run stops during a retry, a recorded response followed by
+another attempt's start establishes that the earlier response was rejected.
+The interrupted attempt needs its own error evidence to appear in the table.
+Sample IDs are blank when the frozen manifest cannot supply them.
+
+`task-misses.csv` aggregates the findings saved by task validation, with counts,
+denominators, coverage and representative cases. Evaluator bugs require a fix
+in the evaluator and are outside this analysis.
+
+For findings that require image or referent review, supply optional
+`<task>.reviews.jsonl` records. Each record contains the zero-based sample
+`index`, `category`, a `subject` identifying the reviewed item (a zero-based
+index into the saved predictions for detection), a Boolean `confirmed` verdict,
+and a short `note`. The reviewed denominator
+includes both confirmed and dismissed cases. Reported candidates, such as
+boxes with no close annotation, have separate counts.
+
 ### Regenerate historical reports
+
+Older runs contribute recorded terminal errors to `error.csv`. Missing task
+findings appear as unavailable in `task-misses.csv`. Backfilling categories from
+archived model responses is a separate operation.
 
 Use the generation commands above with the saved `runs/` archives. Report
 generation reads their metrics and run configs, so it preserves scores from
@@ -875,11 +905,15 @@ current model templates.
 | `runs/<run>/model.json` | Actual model/processor/generation configuration |
 | `runs/<run>/pricing-source.html`, `pricing-source.json` | Official rate source snapshot and hash when config rates override the pricing package |
 | `runs/<run>/<task>.jsonl` | Ordered requests, raw generated text, usage, predictions and errors; join to manifest by index |
+| `runs/<run>/<task>.attempts.jsonl` | Attempt starts, original provider responses or local generated tokens and text, and validation evidence |
+| `runs/<run>/<task>.failure-analysis.json` | Sample-level task diagnostics linked to the journal and frozen manifest |
+| `runs/<run>/<task>.reviews.jsonl` | Optional review verdicts supporting confirmed findings and reviewed coverage |
 | `runs/<run>/<task>.json` | Both setup revisions, full validation metrics, breakdowns, failures, timings and usage totals |
 | `runs/<run>/completed.json` | All configured tasks completed, including retained tasks after a resume |
 | `runs/<run>/continuations/<timestamp>/` | Metadata and source hashes for an explicitly resumed run |
 | `runs/<run>/assembly.json`, `segments/` | Source index ranges, checksums and exact original runs when consecutive subsets are combined |
 | `reports/metrics.csv`, `benchmarks/README.md` | Generated comparison views |
+| `reports/error.csv`, `reports/task-misses.csv` | Attempt errors and task-specific diagnostic counts with links to representative responses |
 | `reports/report-manifest.json` | Report generator and input task-report hashes for the generated comparison |
 | `reports/charts/model-profiles/<run>.png`, `*.svg` | One radar profile per model/run |
 | `reports/model-comparisons/<run>--vs--<run>/` | Local README, overlay PNG/SVG and provenance for one selected pair (gitignored) |
