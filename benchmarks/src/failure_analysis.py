@@ -5,7 +5,7 @@ from collections import defaultdict
 import csv
 import json
 
-from .artifacts import digest, run_config_path
+from .artifacts import digest, run_config_path, verified_dataset_samples
 from .task_misses import summarize_misses
 from .task_registry import DATASETS
 
@@ -185,7 +185,9 @@ def write_csv(path, fields, rows):
         writer.writerows(rows)
 
 
-def _error_rows(directory, *, selected):
+def _error_rows(directory, reports, *, selected):
+    fingerprints = {(path.parent, report["task"]): report.get("dataset_fingerprint_sha256")
+                    for path, report in reports}
     for run in sorted(directory.iterdir()):
         if not run.is_dir() or not run_config_path(run).is_file():
             continue
@@ -193,15 +195,15 @@ def _error_rows(directory, *, selected):
             continue
         config = json.loads(run_config_path(run).read_text())
         manifest = run / "manifest.json"
-        datasets = json.loads(manifest.read_text())["datasets"] if manifest.is_file() else {}
+        datasets = json.loads(manifest.read_text()).get("datasets", {}) if manifest.is_file() else {}
         for task in config["tasks"]:
-            samples = datasets.get(DATASETS[task], {}).get("samples", [])
+            samples = verified_dataset_samples(datasets.get(DATASETS[task], {}), fingerprints.get((run, task)))
             yield from task_errors(run, task, config, samples)
 
 
 def export_failure_tables(directory, output, reports, *, selected=None):
     """Collect diagnostic CSVs and return the inputs used to generate them."""
-    errors = list(_error_rows(directory, selected=selected))
+    errors = list(_error_rows(directory, reports, selected=selected))
     misses = [{**row, "model": report["model"]}
               for path, report in reports for row in summarize_misses(path.parent, report)]
     tasks = {(directory / error["run"], error["task"]) for error in errors}

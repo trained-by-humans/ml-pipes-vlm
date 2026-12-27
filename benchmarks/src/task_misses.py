@@ -9,7 +9,7 @@ import numpy as np
 
 from ml_pipes.vlm.validation._vqa import score_answer
 
-from .artifacts import digest, encoded, write_json
+from .artifacts import digest, verified_dataset_samples, write_json
 from .task_registry import DATASETS
 
 _DETECTION = {
@@ -144,16 +144,14 @@ def task_findings(run, report):
     if (saved.get("journal_sha256") != digest(journal_bytes)
             or saved.get("manifest_sha256") != digest(manifest_bytes)):
         return [], [], []
-    dataset = json.loads(manifest_bytes).get("datasets", {}).get(DATASETS[task])
-    if not dataset or dataset["fingerprint_sha256"] != report.get("dataset_fingerprint_sha256"):
-        return [], [], []
-    samples, features = dataset["samples"], dataset["features"]
-    if digest(encoded({"samples": samples, "features": features}).encode()) != dataset["fingerprint_sha256"]:
+    dataset = json.loads(manifest_bytes).get("datasets", {}).get(DATASETS[task], {})
+    samples = verified_dataset_samples(dataset, report.get("dataset_fingerprint_sha256"))
+    if len(samples) != report["metrics"]["samples"]:
         return [], [], []
     calls = [json.loads(line) for line in journal_bytes.splitlines()]
     findings = saved["samples"]
     indices = list(range(report["metrics"]["samples"]))
-    if any([row.get("index") for row in records] != indices for records in (calls, samples, findings)):
+    if any([row.get("index") for row in records] != indices for records in (calls, findings)):
         return [], [], []
     return findings, calls, samples
 

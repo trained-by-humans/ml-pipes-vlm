@@ -143,3 +143,18 @@ def sample_record(sample, index):
         "image_size": list(image.size), "image_rgb_sha256": digest(image.tobytes()),
         "targets": target,
     }
+
+
+def verified_dataset_samples(dataset, fingerprint):
+    """Return the ordered samples only when the manifest matches the recorded dataset."""
+    if not fingerprint or dataset.get("fingerprint_sha256") != fingerprint:
+        return []
+    samples, features = dataset.get("samples"), dataset.get("features")
+    if not isinstance(samples, list) or not isinstance(features, dict):
+        return []
+    if digest(encoded({"samples": samples, "features": features}).encode()) != fingerprint:
+        return []
+    if any(not isinstance(sample, dict) or type(sample.get("index")) is not int or sample["index"] != index
+           for index, sample in enumerate(samples)):
+        return []
+    return samples

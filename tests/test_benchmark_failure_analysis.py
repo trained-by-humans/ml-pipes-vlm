@@ -1,3 +1,4 @@
+import csv
 import json
 from types import SimpleNamespace
 
@@ -7,7 +8,7 @@ from pydantic_ai.messages import ModelResponse, TextPart
 
 from benchmarks.src.artifacts import digest, encoded, write_json
 from benchmarks.src.evaluation import RecordingBackend, RecordingModel, evaluate
-from benchmarks.src.failure_analysis import task_errors
+from benchmarks.src.failure_analysis import export_failure_tables, task_errors
 from benchmarks.src.task_misses import prediction_checks, save_findings, summarize_misses
 from benchmarks.src.task_registry import DATASETS
 from ml_pipes.vlm import Classify, PydanticAIBackend, TransformersModel
@@ -31,6 +32,41 @@ def test_historical_export_only_includes_recorded_errors(tmp_path):
     ]
     assert all(row["sample_status"] == "terminal_failure" and row["source"] == "recorded" for row in errors)
     assert errors[1]["generation_signals"] == "output_limit_stop"
+
+
+@pytest.mark.parametrize("case,expected_id", [
+    ("matching", "42"),
+    ("missing_report", ""),
+    ("replaced_manifest", ""),
+    ("changed_manifest_contents", ""),
+    ("reordered_samples", ""),
+])
+def test_error_export_requires_a_verified_sample_mapping(tmp_path, case, expected_id):
+    runs = tmp_path / "runs"
+    run = runs / "model"
+    write_json(run / "config.json", {"model": "test", "tasks": ["classify"]})
+    (run / "classify.jsonl").write_text('{"index":0,"attempted_requests":1,"error":{"type":"ResponseSyntaxError"}}\n')
+    samples = [{"index": 0, "sample_id": 42}, {"index": 1, "sample_id": 43}]
+    if case == "reordered_samples":
+        samples.reverse()
+    identity = {"features": {}, "samples": samples}
+    fingerprint = digest(encoded(identity).encode())
+    report = {"task": "classify", "model": "test", "dataset_fingerprint_sha256": fingerprint}
+    reports = []
+    if case != "missing_report":
+        report_path = run / "classify.json"
+        write_json(report_path, report)
+        reports.append((report_path, report))
+    if case in {"changed_manifest_contents", "replaced_manifest"}:
+        samples[0]["sample_id"] = 91
+        if case == "replaced_manifest":
+            fingerprint = digest(encoded(identity).encode())
+    write_json(run / "manifest.json", {"datasets": {"cifar10": {**identity, "fingerprint_sha256": fingerprint}}})
+
+    export_failure_tables(runs, tmp_path, reports)
+    with (tmp_path / "error.csv").open(newline="") as stream:
+        error, = csv.DictReader(stream)
+    assert (error["sample_index"], error["sample_id"], error["sample_status"]) == ("0", expected_id, "terminal_failure")
 
 
 def test_error_export_preserves_provider_stop_reason_on_interrupted_run(tmp_path):

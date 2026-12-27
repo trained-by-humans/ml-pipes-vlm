@@ -851,7 +851,9 @@ response followed by another attempt's start establishes that the earlier
 response was rejected. The interrupted attempt needs its own error evidence
 to appear in the table. A terminal attempt error establishes the sample's
 failure even if the sample journal entry was never written.
-Sample IDs are blank when the frozen manifest cannot supply them.
+Sample IDs come from the frozen manifest when its dataset fingerprint matches
+the completed task report and its sample indexes verify. Otherwise the export
+retains the journal's sample index and leaves the ID blank.
 
 `task-misses.csv` aggregates the findings saved by task validation, with counts,
 denominators, coverage and representative cases. Evaluator bugs require a fix
