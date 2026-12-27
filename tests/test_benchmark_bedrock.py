@@ -186,6 +186,33 @@ def test_bedrock_benchmark_aborts_on_infrastructure_errors():
     assert usage_summary(model.generations, backend.index)["unmeasured_requests"] == 1
 
 
+def test_bedrock_journals_reply_without_output_before_pydantic_ai_rejects_it():
+    client = boto3.client("bedrock-runtime", region_name="ap-northeast-1",
+                          aws_access_key_id="test", aws_secret_access_key="test")
+    reply = {"ResponseMetadata": {"RequestId": "incomplete-reply", "HTTPStatusCode": 200},
+             "stopReason": "max_tokens", "usage": {"inputTokens": 2, "outputTokens": 4, "totalTokens": 6},
+             "metrics": {"latencyMs": 5}}
+    stubber = Stubber(client)
+    # The service model requires output. Queue a valid shape, then emulate the actual parsed reply.
+    stubber.add_response("converse", {**reply, "output": {
+        "message": {"role": "assistant", "content": [{"text": "unused"}]},
+    }})
+
+    def omit_output(parsed, **kwargs):
+        parsed.pop("output")
+
+    client.meta.events.register_first("after-call.bedrock-runtime.Converse", omit_output)
+    model = build_model({"temperature": 0, "max_new_tokens": 4}, client, "qwen.qwen3-vl-235b-a22b")
+    attempts = StringIO()
+    backend = InfrastructureCheckedBackend(PydanticAIBackend(model), StringIO(), attempts)
+    with stubber, pytest.raises(RuntimeError, match="Response has no 'output' field"):
+        Classify(backend, labels=["cat"])(np.zeros((2, 3, 3), dtype=np.uint8))
+    rows = [json.loads(line) for line in attempts.getvalue().splitlines()]
+    assert [row["event"] for row in rows] == ["sample", "started", "response", "error"]
+    assert rows[2]["provider_response"] == reply
+    assert not model.generations
+
+
 @pytest.mark.parametrize("succeeds", [True, False])
 def test_bedrock_correction_requests_include_all_usage_and_history(succeeds):
     client = boto3.client("bedrock-runtime", region_name="ap-northeast-1",

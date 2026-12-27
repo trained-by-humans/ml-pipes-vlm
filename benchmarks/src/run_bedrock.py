@@ -37,14 +37,26 @@ class RecordingBedrockModel(BedrockConverseModel):
         """Retain the transformed native schema without image bytes or credentials."""
         self.output_config = params.get("outputConfig")
 
+    def record_response(self, parsed, **kwargs):
+        if emit := getattr(self, "_attempt_event", None):
+            emit("response", {"provider_response": parsed, "output_config": self.output_config})
+
     async def request(self, messages, model_settings, model_request_parameters):
         self.attempted_requests += 1
+        self.output_config = None
+        events = None
+        after_call = "after-call.bedrock-runtime.Converse"
         if emit := getattr(self, "_attempt_event", None):
             effective_settings = {**(self.settings or {}), **(model_settings or {})}
             emit("started", {"effective_limit": effective_settings.get("max_tokens")})
-        self.output_config = None
+            events = self.client.meta.events
+            events.register(after_call, self.record_response)
         started = perf_counter()
-        response = await super().request(messages, model_settings, model_request_parameters)
+        try:
+            response = await super().request(messages, model_settings, model_request_parameters)
+        finally:
+            if events is not None:
+                events.unregister(after_call, self.record_response)
         if self.pricing is not None:
             estimated_cost = str(priced_usage(response.usage, self.pricing))
         else:
@@ -70,11 +82,6 @@ class RecordingBedrockModel(BedrockConverseModel):
             **({"output_config": self.output_config} if self.output_config is not None else {}),
         })
         return response
-
-    async def _process_response(self, response):
-        if emit := getattr(self, "_attempt_event", None):
-            emit("response", {"provider_response": response, "output_config": self.output_config})
-        return await super()._process_response(response)
 
 
 def output_mode(config):
