@@ -269,7 +269,7 @@ def main(argv=None):
         save_findings(args.output, task_name, findings)
         write_json(args.output / f"{task_name}.json", report)
         from .generate_report import generate_report
-        generate_report(args.output.parent)
+        generate_report(args.output.parent, strict_diagnostics=False)
         print(f"Completed {task_name}: {report['metrics']}; usage={report['usage']}", flush=True)
     write_json(args.output / "completed.json", {"completed_at": utc_now(), "tasks": config["tasks"]})
     return 0

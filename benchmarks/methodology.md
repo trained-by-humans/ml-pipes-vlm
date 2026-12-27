@@ -841,7 +841,11 @@ scores, rendering versions, source and input hashes, and generated file hashes.
 
 ### Failure analysis exports
 
-The report generators write separate diagnostic CSVs. `error.csv` lists
+The report generators write separate diagnostic CSVs. During inference, a
+failed diagnostic export logs a warning and the runner continues. Standalone
+report generation raises the export error so it can be corrected.
+
+`error.csv` lists
 recorded response and execution errors, including rejected attempts followed
 by a retry. If the run stops during a retry, a recorded response followed by
 another attempt's start establishes that the earlier response was rejected.

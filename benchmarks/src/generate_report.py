@@ -6,6 +6,7 @@ import csv
 from datetime import datetime, timezone
 from html import escape
 import json
+import logging
 from pathlib import Path
 import re
 
@@ -297,13 +298,22 @@ def summarize_task_report(path, report, report_link):
     return row, table_row
 
 
-def generate_report(directory):
+def generate_report(directory, *, strict_diagnostics=True):
     """Build the benchmark overview and report artifacts from saved task reports."""
     directory = Path(directory)
     reports = load_task_reports(directory)
     output = directory.parent / "reports"
     output.mkdir(parents=True, exist_ok=True)
-    diagnostic_inputs = export_failure_tables(directory, output, reports)
+    diagnostics = {}
+    try:
+        inputs = export_failure_tables(directory, output, reports)
+        diagnostics["diagnostics_inputs_sha256"] = {
+            str(path.relative_to(directory)): digest(path.read_bytes()) for path in sorted(inputs)
+        }
+    except Exception as exc:
+        if strict_diagnostics:
+            raise
+        logging.getLogger(__name__).warning("Could not refresh failure analysis exports (%s)", exc)
     lines = [
         "# VLM benchmarks: by model and task", "",
         "> [!CAUTION]",
@@ -430,8 +440,7 @@ def generate_report(directory):
         },
         "reports_sha256": report_hashes,
         "run_metadata_sha256": metadata_hashes,
-        "diagnostics_inputs_sha256": {str(path.relative_to(directory)): digest(path.read_bytes())
-                                       for path in sorted(diagnostic_inputs)},
+        **diagnostics,
     })
     fields = list(dict.fromkeys(key for row in rows for key in row))
     if rows:

@@ -176,8 +176,7 @@ def write_csv(path, fields, rows):
         writer.writerows(rows)
 
 
-def export_errors(directory, output, *, selected=None):
-    rows = []
+def _error_rows(directory, *, selected):
     for run in sorted(directory.iterdir()):
         if not run.is_dir() or not run_config_path(run).is_file():
             continue
@@ -188,18 +187,14 @@ def export_errors(directory, output, *, selected=None):
         datasets = json.loads(manifest.read_text())["datasets"] if manifest.is_file() else {}
         for task in config["tasks"]:
             samples = datasets.get(DATASETS[task], {}).get("samples", [])
-            rows.extend(task_errors(run, task, config, samples))
-    write_csv(output / "error.csv", ERROR_FIELDS, rows)
-    return rows
+            yield from task_errors(run, task, config, samples)
 
 
 def export_failure_tables(directory, output, reports, *, selected=None):
     """Collect diagnostic CSVs and return the inputs used to generate them."""
-    errors = export_errors(directory, output, selected=selected)
-    misses = ({**row, "model": report["model"]}
-              for path, report in reports for row in summarize_misses(path.parent, report))
-    write_csv(output / "task-misses.csv", MISS_FIELDS, misses)
-
+    errors = list(_error_rows(directory, selected=selected))
+    misses = [{**row, "model": report["model"]}
+              for path, report in reports for row in summarize_misses(path.parent, report)]
     tasks = {(directory / error["run"], error["task"]) for error in errors}
     tasks.update((path.parent, report["task"]) for path, report in reports)
     sources = set()
@@ -208,4 +203,6 @@ def export_failure_tables(directory, output, reports, *, selected=None):
                       run / f"{task}.attempts.jsonl", run / f"{task}.failure-analysis.json",
                       run / f"{task}.reviews.jsonl")
         sources.update(path for path in candidates if path.is_file())
+    write_csv(output / "error.csv", ERROR_FIELDS, errors)
+    write_csv(output / "task-misses.csv", MISS_FIELDS, misses)
     return sources
