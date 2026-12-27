@@ -140,19 +140,18 @@ See the [task table](#why-vlm-tasks) for the full list and the
 
 ## Use cases
 
-Use VLM tasks alongside models such as YOLO, DETR, SAM, and Florence to add
-structured decisions defined by your labels, attributes, and context:
+Use VLM tasks alongside computer vision models such as YOLO, DETR, SAM, and
+Florence to extend your application beyond a model's trained vocabulary.
+Define the labels, attributes, and criteria you need in natural language.
 
-- **Enrich traditional CV model outputs:** use a pretrained VLM's visual and
-  language knowledge to add information such as descriptions or attributes to
-  your detections.
-- **Extend beyond model vocabulary:** express targets, relationships, and
-  task criteria in natural language, and generate outputs or descriptions beyond
-  an existing CV model's trained vocabulary.
-- **Support novel classes and labels:** use VLMs' pretrained weights to work with
-  new classes or labels without additional training.
-- **Common VLM tasks:** leverage the structured output to
-  integrate VLMs into your applications or pipelines.
+- **Enrich existing predictions.** Add descriptions or attributes such as
+  material and condition to detected or segmented objects.
+- **Curate training and evaluation datasets.** Draft labels or captions for
+  training images and flag ambiguous examples or suspected labeling errors for
+  review when building an evaluation set.
+- **Monitor deployed CV models.** Ask a VLM to judge sampled predictions. For
+  example, does a detected object match its label? Track disagreements over
+  time to flag possible drift.
 
 ## Built-in validation
 
