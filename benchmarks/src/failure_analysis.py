@@ -41,13 +41,15 @@ def journal_rows(path, *, interrupted=False):
 
 def _signals(meta, tokens, raw, limit, violations):
     provider = raw.get("provider_response", {})
-    reason = provider.get("stopReason") or meta.get("provider_reason")
+    reason = (provider.get("stopReason") or meta.get("provider_reason")
+              or (meta.get("provider_details") or {}).get("finish_reason"))
     finish = meta.get("finish_reason")
     usage = provider.get("usage", {})
     output = tokens.get("output_tokens", usage.get("outputTokens", meta.get("output_tokens")))
     limit = tokens.get("effective_limit", limit)
     signals = []
-    if isinstance(output, int) and isinstance(limit, int) and output >= limit:
+    at_cap = isinstance(output, int) and isinstance(limit, int) and output >= limit
+    if at_cap:
         signals.append("at_output_cap")
     if tokens.get("eos_at_end"):
         signals.append("end_of_sequence")
@@ -61,7 +63,9 @@ def _signals(meta, tokens, raw, limit, violations):
         signals.append("refusal")
     elif finish == "content_filter" or reason in ("content_filtered", "guardrail_intervened"):
         signals.append("provider_filtering")
-    if any(s in signals for s in ("output_limit_stop", "length_stop")) and any(
+    stopped_at_limit = any(s in signals for s in ("output_limit_stop", "length_stop"))
+    local_cap_without_eos = at_cap and tokens.get("eos_at_end") is False
+    if (stopped_at_limit or local_cap_without_eos) and any(
         v["code"] == "json_invalid" and "EOF" in v.get("message", "") for v in violations
     ):
         signals.append("incomplete_output")

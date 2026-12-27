@@ -18,7 +18,8 @@ def test_historical_export_only_includes_recorded_errors(tmp_path):
          "generations": [{"raw_text": "broken"}, {"raw_text": '{"labels":["cat"]}'}]},
         {"index": 1, "generations": [{"raw_text": "broken"}],
          "error": {"type": "InvalidModelResponseError"}},
-        {"index": 2, "generations": [{"raw_text": "also broken"}],
+        {"index": 2, "generations": [{"raw_text": "also broken", "finish_reason": "length",
+                                      "provider_details": {"finish_reason": "max_tokens"}}],
          "error": {"type": "ResponseSyntaxError"}},
     ]
     (tmp_path / "classify.jsonl").write_text("".join(json.dumps(call) + "\n" for call in calls))
@@ -27,6 +28,7 @@ def test_historical_export_only_includes_recorded_errors(tmp_path):
         (1, None, "unknown_response_failure"), (2, None, "syntax"),
     ]
     assert all(row["sample_status"] == "terminal_failure" and row["source"] == "recorded" for row in errors)
+    assert errors[1]["generation_signals"] == "output_limit_stop"
 
 
 def test_error_export_preserves_provider_stop_reason_on_interrupted_run(tmp_path):
@@ -42,6 +44,25 @@ def test_error_export_preserves_provider_stop_reason_on_interrupted_run(tmp_path
     assert error["sample_status"] == "interrupted"
     assert error["response"].endswith("classify.attempts.jsonl#L2")
     assert error["generation_signals"] == "at_output_cap,output_limit_stop,incomplete_output"
+
+
+@pytest.mark.parametrize("tokens,eos,message,signals", [
+    (8, False, "EOF while parsing", "at_output_cap,incomplete_output"),
+    (8, False, "expected value", "at_output_cap"),
+    (8, True, "EOF while parsing", "at_output_cap,end_of_sequence"),
+    (8, None, "EOF while parsing", "at_output_cap"),
+    (7, False, "EOF while parsing", ""),
+])
+def test_incomplete_local_output_requires_cap_without_eos_and_json_eof(tmp_path, tokens, eos, message, signals):
+    events = [
+        {"index": 0, "attempt": 1, "event": "tokens", "output_tokens": tokens,
+         "effective_limit": 8, "eos_at_end": eos},
+        {"index": 0, "attempt": 1, "event": "error", "type": "ResponseSyntaxError",
+         "violations": [{"code": "json_invalid", "path": [], "message": message}]},
+    ]
+    (tmp_path / "classify.attempts.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
+    error, = task_errors(tmp_path, "classify", {"model": "test"}, [])
+    assert error["generation_signals"] == signals
 
 
 def test_empty_response_followed_by_interrupted_retry_is_exported(monkeypatch, tmp_path):
