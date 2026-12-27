@@ -204,8 +204,12 @@ def _error_rows(directory, reports, *, selected):
 def export_failure_tables(directory, output, reports, *, selected=None):
     """Collect diagnostic CSVs and return the inputs used to generate them."""
     errors = list(_error_rows(directory, reports, selected=selected))
-    misses = [{**row, "model": report["model"]}
-              for path, report in reports for row in summarize_misses(path.parent, report)]
+    misses = [
+        {**row, "model": report["model"]}
+        for path, report in reports
+        for row in summarize_misses(path.parent, report)
+        if row["coverage"] != "unavailable"
+    ]
     tasks = {(directory / error["run"], error["task"]) for error in errors}
     tasks.update((path.parent, report["task"]) for path, report in reports)
     sources = set()
@@ -215,5 +219,9 @@ def export_failure_tables(directory, output, reports, *, selected=None):
                       run / f"{task}.reviews.jsonl")
         sources.update(path for path in candidates if path.is_file())
     write_csv(output / "error.csv", ERROR_FIELDS, errors)
-    write_csv(output / "task-misses.csv", MISS_FIELDS, misses)
+    misses_path = output / "task-misses.csv"
+    if misses:
+        write_csv(misses_path, MISS_FIELDS, misses)
+    else:
+        misses_path.unlink(missing_ok=True)
     return sources

@@ -69,6 +69,37 @@ def test_error_export_requires_a_verified_sample_mapping(tmp_path, case, expecte
     assert (error["sample_index"], error["sample_id"], error["sample_status"]) == ("0", expected_id, "terminal_failure")
 
 
+def test_task_miss_export_waits_for_recorded_findings(tmp_path):
+    runs = tmp_path / "runs"
+    run = runs / "model"
+    write_json(run / "config.json", {"model": "test", "tasks": ["classify", "describe"]})
+    identity = {"features": {}, "samples": [{"index": 0, "sample_id": 42}]}
+    fingerprint = digest(encoded(identity).encode())
+    write_json(run / "manifest.json", {"datasets": {"cifar10": {**identity, "fingerprint_sha256": fingerprint}}})
+    (run / "classify.jsonl").write_text('{"index":0,"prediction":{"labels":["dog"]}}\n')
+    reports = []
+    for task in ("classify", "describe"):
+        report = {"task": task, "model": "test", "metrics": {"samples": 1},
+                  "dataset_fingerprint_sha256": fingerprint}
+        report_path = run / f"{task}.json"
+        write_json(report_path, report)
+        reports.append((report_path, report))
+
+    misses_path = tmp_path / "task-misses.csv"
+    misses_path.write_text("stale export\n")
+    export_failure_tables(runs, tmp_path, reports)
+    assert not misses_path.exists()
+
+    save_findings(run, "classify", [{"index": 0, "sample_id": 42, "accepted": True,
+                                     "checks": {"wrong_label": {"count": 1, "denominator": 1}}}])
+    export_failure_tables(runs, tmp_path, reports)
+    with misses_path.open(newline="") as stream:
+        row, = csv.DictReader(stream)
+    assert (row["category"], row["coverage"], row["sample_id"], row["example"]) == (
+        "wrong_label", "measured", "42", "model/classify.jsonl#L1",
+    )
+
+
 def test_error_export_preserves_provider_stop_reason_on_interrupted_run(tmp_path):
     events = [
         {"index": 0, "attempt": 1, "event": "started"},

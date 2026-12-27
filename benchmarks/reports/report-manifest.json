@@ -1,11 +1,11 @@
 {
-  "generated_at": "2026-12-27T08:07:39.824740+00:00",
+  "generated_at": "2026-12-27T08:38:09.396345+00:00",
   "summarizer_sha256": "a3428925e7ce4506e4c06e00ece60e78c011ff96308a199e81e46fe85b20b95f",
   "source_sha256": {
     "benchmarks/src/generate_report.py": "a3428925e7ce4506e4c06e00ece60e78c011ff96308a199e81e46fe85b20b95f",
     "benchmarks/src/task_registry.py": "cbee9b899ab82d1d72b000a519fc58e37e3f3371e80a49a96cb74bc81a487352",
     "benchmarks/src/artifacts.py": "18e7ab7d9921d62d9088bc415112ee32c319a2ac46762f34a73b7d133bade54e",
-    "benchmarks/src/failure_analysis.py": "25c48a1652f7bfc920c4c9162b9e80ee04fa7f28515cd3b8b4b3e71cd1209370",
+    "benchmarks/src/failure_analysis.py": "77fdf0d1b088e69dc2925d81e0b2433bd54c5afad1b6cc64e347b3a4360fd7ea",
     "benchmarks/src/task_misses.py": "53715a4c8b098a21a76241ef4127edb4f655314124eb16e72438c66c38105e01",
     "benchmarks/setup/task-specs/answer.json": "c246fcd034794a46d2a17d5cad467881e3954fcc634f50d465283d3a3c94c92a",
     "benchmarks/setup/task-specs/attributes.json": "54b75fe36fae7d52038f42fb2f5e82e31715e5b744c88143d07282af7a2f686d",

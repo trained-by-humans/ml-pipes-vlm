@@ -855,8 +855,9 @@ Sample IDs come from the frozen manifest when its dataset fingerprint matches
 the completed task report and its sample indexes verify. Otherwise the export
 retains the journal's sample index and leaves the ID blank.
 
-`task-misses.csv` aggregates the findings saved by task validation, with counts,
-denominators, coverage and representative cases. Evaluator bugs require a fix
+When at least one task diagnostic has evidence, `task-misses.csv` aggregates
+the saved findings with counts, denominators, coverage and representative
+cases. Categories without evidence are omitted. Evaluator bugs require a fix
 in the evaluator and are outside this analysis.
 
 The VQA extra-answer-text check counts zero-credit yes/no responses whose
@@ -874,9 +875,8 @@ confirms or dismisses the finding. Reported candidates have separate counts.
 
 ### Regenerate historical reports
 
-Older runs contribute recorded terminal errors to `error.csv`. Missing task
-findings appear as unavailable in `task-misses.csv`. Backfilling categories from
-archived model responses is a separate operation.
+Older runs contribute recorded terminal errors to `error.csv`. Generating task
+findings from archived model responses is a separate operation.
 
 Use the generation commands above with the saved `runs/` archives. Report
 generation reads their metrics and run configs, so it preserves scores from
@@ -925,7 +925,8 @@ current model templates.
 | `runs/<run>/continuations/<timestamp>/` | Metadata and source hashes for an explicitly resumed run |
 | `runs/<run>/assembly.json`, `segments/` | Source index ranges, checksums and exact original runs when consecutive subsets are combined |
 | `reports/metrics.csv`, `benchmarks/README.md` | Generated comparison views |
-| `reports/error.csv`, `reports/task-misses.csv` | Attempt errors and task-specific diagnostic counts with links to representative responses |
+| `reports/error.csv` | Attempt errors with links to original responses when available |
+| `reports/task-misses.csv` | Task-specific diagnostic counts and representative responses, generated when findings are available |
 | `reports/report-manifest.json` | Report generator and input task-report hashes for the generated comparison |
 | `reports/charts/model-profiles/<run>.png`, `*.svg` | One radar profile per model/run |
 | `reports/model-comparisons/<run>--vs--<run>/` | Local README, overlay PNG/SVG and provenance for one selected pair (gitignored) |

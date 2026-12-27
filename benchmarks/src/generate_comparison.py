@@ -138,6 +138,9 @@ def generate_comparison(directory, names, output=None):
     sources = {path for path, _ in reports} | diagnostic_inputs
     sources.update(run_config_path(directory / run) for run in selected)
     sources.update(path.with_suffix(".jsonl") for path, _ in reports if path.with_suffix(".jsonl").is_file())
+    artifacts = ["README.md", "comparison.png", "comparison.svg", "error.csv"]
+    if (output / "task-misses.csv").is_file():
+        artifacts.append("task-misses.csv")
     write_json(output / "manifest.json", {
         "generated_at": utc_now(), "models": models,
         "matplotlib_version": matplotlib.__version__, "numpy_version": np.__version__,
@@ -153,8 +156,7 @@ def generate_comparison(directory, names, output=None):
         },
         "inputs_sha256": {path.relative_to(directory).as_posix(): digest(path.read_bytes())
                           for path in sorted(sources)},
-        "artifacts_sha256": {name: digest((output / name).read_bytes())
-                             for name in ("README.md", "comparison.png", "comparison.svg", "error.csv", "task-misses.csv")},
+        "artifacts_sha256": {name: digest((output / name).read_bytes()) for name in artifacts},
     })
     return output / "README.md"
 
