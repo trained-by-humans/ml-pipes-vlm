@@ -3,14 +3,15 @@
 </p>
 
 <p align="center">
+  <a href="https://pypi.org/project/ml-pipes-vlm/"><img src="https://img.shields.io/pypi/v/ml-pipes-vlm?style=flat-square&amp;logo=pypi&amp;logoColor=white&amp;label=PyPI&amp;color=C48800" alt="Latest PyPI release"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-2377C8?style=flat-square&amp;logo=python&amp;logoColor=white" alt="Python 3.11 or newer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-287C35?style=flat-square" alt="Apache 2.0 license"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/ml--pipes-%3E%3D0.1.3%2C%20%3C0.2.0-7E46B6?style=flat-square" alt="ml-pipes-core and ml-pipes-vision &gt;=0.1.3, &lt;0.2.0"></a>
 </p>
 
-VLM tasks is a thin interface that coerces **vision-language models
-(VLMs)** into producing structured results for tasks such as classification,
-detection, grounding and attribute prediction.
+VLM-Tasks is a tiny harness that brings **structured vision** to vision-language models (VLMs).
+Use it to classify images, detect objects, locate targets from descriptions, and predict attributes
+with validated results.
 
 **VLM tasks focuses on vision tasks.** For general LLM tasks such as chat,
 text generation and agent workflows, see other popular projects.
