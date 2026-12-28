@@ -86,10 +86,10 @@
     "7": "answer",
     "8": "describe",
     "4": "ground",
-    "5": "attributes"
+    "5": "attribute"
   },
   "palette_adjustments": {
-    "TASKS": "Alternate mapping: T=Ground, A=Attributes, first S=Classify, K=Answer, final S=Describe; exact keyword face and shadow colors."
+    "TASKS": "Alternate mapping: T=Ground, A=Attribute, first S=Classify, K=Answer, final S=Describe; exact keyword face and shadow colors."
   }
 }</metadata>
   <defs>

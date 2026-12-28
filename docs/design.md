@@ -26,7 +26,7 @@ model family or prompt format.
 |---|---|---|
 | Classify | Image, mutually exclusive labels, context | Exactly one label |
 | ClassifyMultiLabel | Image, independently applicable labels, context | Zero or more labels |
-| Attributes | Image, named categorical properties and their choices | One allowed value per property |
+| Attribute | Image, named categorical properties and their choices | One allowed value per property |
 | Detect | Image, labels, context; find every matching instance | Collection of labeled boxes, possibly empty |
 | Ground | Image, one referring expression, context | A box or point per predicted match, possibly empty |
 | Verify | Image and statement | Verification decision |
@@ -55,7 +55,7 @@ boundary principles.
 differs, and share request preparation and execution mechanisms underneath.
 
 Classify chooses one label; ClassifyMultiLabel chooses independently applicable
-labels; Attributes organizes choices into named properties. Top-k alternatives
+labels; Attribute organizes choices into named properties. Top-k alternatives
 to a single decision are distinct from multi-label predictions. Context should
 identify the subject, property, and aggregation rule when several subjects are
 visible; image-level classification does not imply per-instance prediction.
@@ -78,7 +78,7 @@ result when the application needs its guarantees:
 
 | Text request | Task and structured guarantee |
 |---|---|
-| “What material is the chair?” | `Attributes` for an allowed categorical value |
+| “What material is the chair?” | `Attribute` for an allowed categorical value |
 | “Which option is correct?” | `Classify` for exactly one choice |
 | “How many dogs?” | `Count` for a nonnegative integer |
 | “Where is the dog?” | `Ground` for the locations of matching objects |

@@ -4,7 +4,7 @@ from .errors import (
     InvalidModelResponseError, ModelExecutionError, ResponseConstraintError,
     ResponseSchemaError, ResponseSyntaxError,
 )
-from .ops import Answer, Attributes, Classify, ClassifyMultiLabel, Describe, Detect, Ground
+from .ops import Answer, Attribute, Classify, ClassifyMultiLabel, Describe, Detect, Ground
 from .transformer import TransformersModel
 from .types import (
     AnswerPrediction, AttributesPrediction, BoxInstance, ClassificationPrediction,
@@ -14,7 +14,7 @@ from .types import (
 )
 
 __all__ = [
-    "Classify", "ClassifyMultiLabel", "Detect", "Ground", "Attributes", "Describe", "Answer",
+    "Classify", "ClassifyMultiLabel", "Detect", "Ground", "Attribute", "Describe", "Answer",
     "PydanticAIBackend", "TransformersModel", "BoxInstance", "PointInstance", "ClassificationPrediction",
     "DetectionPrediction", "GroundingPrediction", "AttributesPrediction", "DescriptionPrediction", "AnswerPrediction",
     "ModelBackend", "ModelRequest", "ModelResponse", "PredictionSpec", "TaskOutput", "Usage",

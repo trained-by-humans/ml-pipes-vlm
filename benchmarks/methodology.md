@@ -71,7 +71,7 @@ run, with repeated images possible within and across tasks.
 | Detect | COCO128, images; all 80 labels | `val` uses the same training images as `train` |
 | Ground, box | RefCOCOg UMD, referring expressions | val |
 | Ground, point | Same RefCOCOg expressions | val |
-| Attributes | OVAD, eligible object crops; all 22 categorical groups | `val` aliases benchmark |
+| Attribute | OVAD, eligible object crops; all 22 categorical groups | `val` aliases benchmark |
 | Answer | VQA v2, questions with all ten answer votes | val |
 | Describe | COCO Captions 2017, images with all reference captions | val |
 
@@ -952,7 +952,7 @@ hardware, dtype, kernels or dependency changes.
   expressions can use the same image.
 - **Classification:** CIFAR-10 images are only 32×32 pixels.
 - **Detection:** COCO128 contains training images.
-- **Attributes:** OVAD categorical scoring differs from official attribute mAP.
+- **Attribute:** OVAD categorical scoring differs from official attribute mAP.
 - **Grounding:** point containment does not measure box quality.
 - **Captioning:** scores depend on tokenization and selected-reference IDF scope.
 - **Comparisons:** compare models within the same task and dataset fingerprint,

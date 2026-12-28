@@ -14,7 +14,7 @@ Main validation metric per task; **best observed values** are bold. Model runs a
 | [Detection](#detection) | F1@0.5 | 2.09% | **71.23%** | 29.71% | 28.45% | 63.75% | 8.27% | 16.67% | 11.24% |
 | [Grounding (Box)](#box) | Acc@0.5 | 3% | 80% | 58% | 81% | **92%** | 16% | 31% | 22% |
 | [Grounding (Point)](#point) | Point-in-box Acc | 30% | 68% | 88% | 85% | **98%** | 53% | 41% | 35% |
-| [Attributes](#attributes) | Acc | 59.82% | **81.92%** | 74.12% | 78.02% | 75.68% | 70.22% | 73.86% | 55.27% |
+| [Attribute](#attribute) | Acc | 59.82% | **81.92%** | 74.12% | 78.02% | 75.68% | 70.22% | 73.86% | 55.27% |
 | [VQA](#vqa) | VQA Acc | 39% | **82.1%** | 81.5% | 64.9% | 42.7% | 56% | 68.4% | 65% |
 | [Captioning](#captioning) | ROUGE-L | **0.4729** | 0.2462 | 0.3609 | 0.3837 | 0.3301 | 0.4274 | 0.3841 | 0.3017 |
 
@@ -268,8 +268,8 @@ All profiles use the same axes and scale; higher is better. Failures are include
   </tr>
   <tr>
     <td width="25%" align="center">
-      <a href="#attributes"><strong>Attributes</strong></a><br>
-      <a href="#attributes"><img src="reports/charts/task-comparisons/attributes.png" alt="Model comparison: Attributes" width="220"></a><br>
+      <a href="#attribute"><strong>Attribute</strong></a><br>
+      <a href="#attribute"><img src="reports/charts/task-comparisons/attributes.png" alt="Model comparison: Attribute" width="220"></a><br>
       <a href="reports/charts/task-comparisons/attributes.png">PNG</a> · <a href="reports/charts/task-comparisons/attributes.svg">SVG</a>
     </td>
     <td width="25%" align="center">
@@ -373,12 +373,12 @@ All profiles use the same axes and scale; higher is better. Failures are include
 
 </details>
 
-### Attributes
+### Attribute
 
 <details>
 <summary>View chart, metrics and usage</summary>
 
-<a href="reports/charts/task-comparisons/attributes.png"><img src="reports/charts/task-comparisons/attributes.png" alt="Model comparison: Attributes" width="720"></a>
+<a href="reports/charts/task-comparisons/attributes.png"><img src="reports/charts/task-comparisons/attributes.png" alt="Model comparison: Attribute" width="720"></a>
 
 | Model | Task / dataset | N | Validation metrics | Failure rate (at cap) | Requests / sample | Input tokens / sample | Output tokens / sample | Estimated cost / 1,000 samples | Mean latency (s) |
 |---|---|---:|---|---:|---:|---:|---:|---:|---:|

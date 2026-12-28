@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from ml_pipes.vlm import Answer, Attributes, Classify, Describe, Detect, Ground, ModelResponse
+from ml_pipes.vlm import Answer, Attribute, Classify, Describe, Detect, Ground, ModelResponse
 from ml_pipes.vlm.validation import ClassificationValidator
 from ml_pipes.vlm.validation._caption_tokenizer import CaptionTokenizer
 
@@ -140,7 +140,7 @@ def test_hf_attributes_uses_group_features_and_null_targets(image):
             "material": datasets.ClassLabel(names=["wood", "metal"]), "size": datasets.ClassLabel(names=["big", "small"]),
         }}))
     backend = Backend({"attributes": {"material": "metal", "size": "small"}})
-    task = Attributes(backend)
+    task = Attribute(backend)
     metrics = task.val(dataset=dataset, verbose=False)
     assert metrics.accuracy == 1 and metrics.attribute_decisions == 1
     assert task.attributes is None

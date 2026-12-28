@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/tasks-grid.png" alt="VLM-TASKS: Classify, Detect, Ground, Attributes, Describe, and Answer" width="1200">
+  <img src="assets/tasks-grid.png" alt="VLM-TASKS: Classify, Detect, Ground, Attribute, Describe, and Answer" width="1200">
 </p>
 
 <p align="center">
@@ -70,7 +70,7 @@ in your application.
 | `ClassifyMultiLabel` | Choose all applicable labels, such as scratched and stained.                    |
 | `Detect`             | Find matching objects and return labeled bounding boxes.                        |
 | `Ground`             | Locate instances described by one expression, with a box or point per match. |
-| `Attributes`         | Predict named properties, such as material and condition, from allowed choices. |
+| `Attribute`          | Predict named properties, such as material and condition, from allowed choices. |
 | `Describe`           | Describe an image in natural language, with optional focus and detail.          |
 | `Answer`             | Answer a question about an image, or report that it cannot be answered.         |
 
@@ -120,7 +120,7 @@ a chair's material and condition:
 ```python
 import ml_pipes.vlm as tasks
 
-task = tasks.Attributes(
+task = tasks.Attribute(
     backend,
     attributes={
         "material": ["wood", "metal", "plastic"],
@@ -160,11 +160,11 @@ prediction. Use built-in validation to measure accuracy on a dataset that is
 downloaded and prepared automatically. For attributes, OVAD supplies the
 benchmark's attribute choices.
 
-**Example result:** a local `Attributes` run with `Qwen/Qwen3-VL-2B-Instruct` on
+**Example result:** a local `Attribute` run with `Qwen/Qwen3-VL-2B-Instruct` on
 the first 100 eligible OVAD objects (17 images), using Apple MPS and float16:
 
 ```python
-metrics = tasks.Attributes(backend).val(max_samples=100)
+metrics = tasks.Attribute(backend).val(max_samples=100)
 print(metrics.results_dict)
 # Attribute accuracy: 58.52% (450 / 769 decisions)
 # Mean attribute accuracy: 59.12%
@@ -180,7 +180,7 @@ See the [validation](docs/validation.md) guide for details.
 from ml_pipes.vlm.validation import load_ovad
 
 dataset = load_ovad("./annotations.json", "./images")
-metrics = tasks.Attributes(backend).val(dataset=dataset)
+metrics = tasks.Attribute(backend).val(dataset=dataset)
 ```
 
 See the [custom dataset guide](docs/validation.md#using-your-own-dataset) for

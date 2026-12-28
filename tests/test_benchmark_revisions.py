@@ -86,6 +86,21 @@ def test_resume_requires_model_snapshot_even_when_run_config_exists(tmp_path):
         check_run_setup(tmp_path, config)
 
 
+def test_resume_accepts_legacy_attribute_task_name(tmp_path):
+    config = {"revision": 1, "tasks": ["attributes"]}
+    save_run_setup(tmp_path, config)
+    path = run_task_spec_path(tmp_path, "attributes")
+    snapshot = dict(json.loads(path.read_text()), operator="Attributes", title="Attributes")
+    legacy = json.dumps(snapshot)
+    path.write_text(legacy)
+    check_run_setup(tmp_path, config)
+    assert path.read_text() == legacy
+
+    path.write_text(json.dumps({**snapshot, "context": "A changed prompt."}))
+    with pytest.raises(ValueError, match="task spec differs"):
+        check_run_setup(tmp_path, config)
+
+
 def test_resume_refuses_a_changed_model_snapshot(tmp_path):
     config = {"revision": 1, "tasks": ["classify"], "samples_per_task": 2, "temperature": 0}
     save_run_setup(tmp_path, config)

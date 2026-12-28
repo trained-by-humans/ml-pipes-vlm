@@ -45,7 +45,7 @@ weights and generated cache files.
 | `Detect` | **COCO val2017** (`coco2017`) | 4,589 eligible images; 27,436 boxes; 80 labels | val | Precision/recall/F1 and TP/FP/FN at a selected IoU threshold | Cache validation annotations; download only selected images | ≈6.5 MB compressed annotations; images additional |
 | `Ground`, box | **RefCOCOg UMD** (`refcocog`) | **val:** 1,300 unique images; 4,896 expressions; 80-category reporting vocabulary | train, val, test | Accuracy at IoU ≥0.5 / 0.75 / 0.9; mean IoU | Cache the shared annotation archive; download images referenced by selected expressions | 1.08 GB shared archive; val JSON 2.27 MB; images additional |
 | `Ground`, point | **RefCOCOg UMD** (`refcocog`) | Same expressions and target boxes as box mode | train, val, test | Point-in-box accuracy | Shares box-mode data and cache | Same as box mode |
-| `Attributes` | **OVAD** (`ovad`) | 14,300 source objects; 14,072 eligible objects in 2,000 images; 22 categorical groups | test, val; **val aliases the same benchmark**; no train | Categorical accuracy; mean attribute accuracy; macro F1; per-group reports | Download annotations and images referenced by selected objects | 1.13 MB annotations; images additional |
+| `Attribute` | **OVAD** (`ovad`) | 14,300 source objects; 14,072 eligible objects in 2,000 images; 22 categorical groups | test, val; **val aliases the same benchmark**; no train | Categorical accuracy; mean attribute accuracy; macro F1; per-group reports | Download annotations and images referenced by selected objects | 1.13 MB annotations; images additional |
 | `Answer` | **VQA v2** (`vqav2`) | **val:** 214,354 questions on 40,504 COCO val2014 images; ten human answers per question | train, val; labeled splits only | VQA consensus accuracy; answer-type and question-type reports | Download both split annotation archives and images referenced by selected questions | val: 14.01 MB for questions and annotations; images additional |
 | `Describe` | **COCO Captions 2017** (`coco_captions2017`) | **val:** 5,000 images, 25,014 captions; **train:** 118,287 images, 591,753 captions | train, val; labeled splits only | CIDEr, corpus BLEU-1–4, ROUGE-L | Shared annotation archive; only selected COCO 2017 images | 252.91 MB annotations; images and tokenizer additional |
 
@@ -71,7 +71,7 @@ Dataset sources: [Caltech-101 (CC BY 4.0)](https://doi.org/10.22002/D1.20086),
 | Detection | Match same-class boxes one-to-one in descending IoU order at an inclusive `match_iou` threshold; pool TP/FP/FN across classes for aggregate precision/recall/F1 |
 | Grounding, box | Continuous-coordinate IoU in original-image pixels; report mean IoU and accuracy at inclusive thresholds of 0.5, 0.75, and 0.9 |
 | Grounding, point | A hit when the point lies inside the target box, including its edges; a coarse proxy for object containment, distinct from box-IoU accuracy |
-| Attributes | Score only known targets; report accuracy across decisions, mean accuracy across supported groups, and macro F1 averaged within then across supported groups |
+| Attribute | Score only known targets; report accuracy across decisions, mean accuracy across supported groups, and macro F1 averaged within then across supported groups |
 | Answer | Normalize the prediction and all ten references; average leave-one-annotator-out consensus per question, then average across evaluated questions |
 | Describe | PTB-tokenize candidates and references; compute corpus BLEU-1–4, mean COCO clipped CIDEr, and mean multi-reference ROUGE-L |
 
@@ -229,14 +229,14 @@ the reported scores.
 > RefCOCO-family targets do not measure annotated ambiguity, rejection quality,
 > or multiple-target resolution.
 
-### Attributes: OVAD
+### Attribute: OVAD
 
 Omit constructor attributes to use the dataset's complete categorical schema:
 
 ```python
-from ml_pipes.vlm import Attributes
+from ml_pipes.vlm import Attribute
 
-task = Attributes(backend)
+task = Attribute(backend)
 metrics = task.val(max_samples=100)
 
 print(metrics.confusion_matrices["material"])
@@ -251,7 +251,7 @@ To evaluate fewer groups, select them while loading the dataset:
 from ml_pipes.vlm.validation import load_ovad
 
 dataset = load_ovad(groups=("material",), max_samples=100)
-metrics = Attributes(backend).val(dataset=dataset)
+metrics = Attribute(backend).val(dataset=dataset)
 ```
 
 Each selected group requires its complete dataset vocabulary. The categorical
@@ -373,14 +373,14 @@ schema. `DatasetDict` contains splits; pass one of its datasets.
 | Classify | `image`, integer `label` | One image |
 | Detect | `image`, `objects={"bbox": list[list[float]], "category": list[int]}` | One image, including images with no objects |
 | Ground | `image`, `text`, `bbox`, integer `label` | One referring expression and target box |
-| Attributes | `image`, `attributes` mapping groups to integer label IDs or `None` | One subject crop with at least one known target in the selected groups |
+| Attribute | `image`, `attributes` mapping groups to integer label IDs or `None` | One subject crop with at least one known target in the selected groups |
 | Answer | `image`, string `question`, `answers: list[str]`, `answer_type`, `question_type` | One question with all ten reference answers |
 | Describe | `image`, `captions: list[str]` | One image with all reference captions |
 
 `image` is a nonempty PIL image or HWC uint8 RGB NumPy array. Boxes are lists of
 `[x1, y1, x2, y2]` coordinates in pixels of that image, with finite values and
 positive area. Detection's box and category lists have equal lengths; both
-may be empty. Attributes images contain the selected subject crop.
+may be empty. Images for `Attribute` contain the selected subject crop.
 
 VQA `answers` contains exactly ten strings, preserving duplicate votes;
 `answer_type` is `yes/no`, `number`, or `other`, and `question_type` is a
@@ -395,7 +395,7 @@ dataset = dataset.map(
 )
 ```
 
-`image_id` can group repeated images in Ground, Attributes, and Answer, and
+`image_id` can group repeated images in Ground, Attribute, and Answer, and
 identify images for Describe. The sample types declare it on those tasks.
 Additional reporting columns are optional: `sample_id` identifies a row and
 `im_file` supplies its source path. Without them, reports use generated

@@ -244,7 +244,7 @@ class AttributesValidator(BaseValidator):
         from ..ops import _attribute_choices
         feature = (self.features or {}).get("attributes")
         if not isinstance(feature, Mapping) or not feature:
-            raise ValueError("Attributes datasets require per-group ClassLabel features")
+            raise ValueError("Attribute datasets require per-group ClassLabel features")
         self.vocabularies = {group: _names(value, f'attributes.{group}') for group, value in feature.items()}
         schema = {group: dict.fromkeys(names, "") for group, names in self.vocabularies.items()}
         self.attributes = _attribute_choices(schema if self.task.attributes is None else self.task.attributes)

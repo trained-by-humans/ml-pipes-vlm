@@ -16,7 +16,7 @@ Import from `ml_pipes.vlm`. `model` must be a callable `ModelBackend`, normally
 | `ClassifyMultiLabel(model, labels, *, context=None)` | `ImageInput` | `TaskOutput[ClassificationPrediction]` with zero or more distinct allowed labels |
 | `Detect(model, labels=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, LabelChoices]` | `TaskOutput[DetectionPrediction]`, which can contain empty detections |
 | `Ground(model, target=None, *, context=None, geometry="box", single_target=False)` | `ImageInput` or `tuple[ImageInput, str]` | `TaskOutput[GroundingPrediction]` |
-| `Attributes(model, attributes=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, AttributeChoices]` | `TaskOutput[AttributesPrediction]` with exactly one allowed value per attribute |
+| `Attribute(model, attributes=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, AttributeChoices]` | `TaskOutput[AttributesPrediction]` with exactly one allowed value per attribute |
 | `Describe(model, *, context=None)` | `ImageInput` | `TaskOutput[DescriptionPrediction]` with one factual natural-language description |
 | `Answer(model, question=None, *, context=None)` | `ImageInput` or `tuple[ImageInput, str]` | `TaskOutput[AnswerPrediction]` with an answer or an unanswerable outcome |
 
@@ -66,7 +66,7 @@ with nonempty attribute names. Supply it at construction or per call as
 `(image, attributes)`; a per-call mapping replaces all constructor choices for
 that request. Stored choices and context are unchanged.
 
-`Attributes(backend).val()` can discover choices from its dataset.
+`Attribute(backend).val()` can discover choices from its dataset.
 
 ### Prompts
 
@@ -172,7 +172,7 @@ datasets and metric types:
 | `Classify` | `ClassificationValidator` | `ClassificationMetrics` | **`caltech101`**, `caltech256`, `cifar10`; class folders (local) |
 | `Detect` | `DetectionValidator` | `DetectionMetrics` | **`coco2017`**, `coco128`; YOLO YAML/TXT (local) |
 | `Ground` | `GroundingValidator` | `GroundingMetrics` | **`refcocog`** (automatic or local); `refcoco`, `refcoco+` (local) |
-| `Attributes` | `AttributesValidator` | `AttributesMetrics` | **`ovad`** (automatic or local OVAD JSON) |
+| `Attribute` | `AttributesValidator` | `AttributesMetrics` | **`ovad`** (automatic or local OVAD JSON) |
 | `Answer` | `AnswerValidator` | `AnswerMetrics` | **`vqav2`** (automatic or local VQA v2 JSON) |
 | `Describe` | `DescribeValidator` | `DescribeMetrics` | **`coco_captions2017`** (automatic or local COCO captions JSON) |
 | `ClassifyMultiLabel` | Explicit custom validator required | Custom | Custom dataset |

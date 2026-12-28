@@ -26,7 +26,7 @@ from ml_pipes.standard import Gather, Map, Scatter
 from ml_pipes.vision import ImagePayload
 from ml_pipes.validation import PipelineValidationError
 from ml_pipes.vlm import (
-    Answer, AnswerPrediction, Attributes, AttributesPrediction, BoxInstance,
+    Answer, AnswerPrediction, Attribute, AttributesPrediction, BoxInstance,
     ClassificationPrediction, Classify, ClassifyMultiLabel, Describe, DescriptionPrediction,
     Detect, DetectionPrediction, Ground, GroundingPrediction,
     InvalidModelResponseError, ModelExecutionError, ModelRequest, ModelResponse, PointInstance,
@@ -79,7 +79,7 @@ def backend_for(*responses, retries=0, output_mode="prompted"):
     }}]}, DetectionPrediction),
     (lambda b: Ground(b, "cat", geometry="point"), {"points": [{"x": .25, "y": .5}]}, GroundingPrediction),
     (lambda b: Ground(b, "cat", geometry="point", single_target=True), {"status": "not_found", "point": None}, GroundingPrediction),
-    (lambda b: Attributes(b, {"color": ["red"]}), {"attributes": {"color": "red"}}, AttributesPrediction),
+    (lambda b: Attribute(b, {"color": ["red"]}), {"attributes": {"color": "red"}}, AttributesPrediction),
     (Describe, {"description": "A cat."}, DescriptionPrediction),
     (lambda b: Answer(b, "What is it?"), {"status": "answered", "answer": "cat"}, AnswerPrediction),
 ])
@@ -119,7 +119,7 @@ def test_multi_image_tasks_match_single_results_and_contracts(image, task, paylo
     (Answer, "Is it red?", 'Question: "Is it red?"', {"status": "unanswerable", "answer": None}),
     (Classify, ["clean"], 'Allowed labels and descriptions: {"clean": ""}', {"labels": ["clean"]}),
     (Detect, ["cup"], 'Allowed labels and descriptions: {"cup": ""}', {"detections": []}),
-    (Attributes, {"color": ["red"]}, 'Attribute choices and descriptions: {"color": {"red": ""}}', {"attributes": {"color": "red"}}),
+    (Attribute, {"color": ["red"]}, 'Attribute choices and descriptions: {"color": {"red": ""}}', {"attributes": {"color": "red"}}),
 ])
 def test_multi_image_override_is_shared(image, task, settings, instruction, payload):
     backend, calls = backend_for({"results": [{"image_id": "im01", **payload}, {"image_id": "im02", **payload}]})
@@ -362,7 +362,7 @@ def test_pydantic_backend_reserves_image_id_only_for_grouped_predictions(image):
     (lambda b: Ground(b, "window", geometry="point"), {
         "points": [{"x": 0.25, "y": 0.5}],
     }),
-    (lambda b: Attributes(b, {"color": ["red"]}), {"attributes": {"color": "red"}}),
+    (lambda b: Attribute(b, {"color": ["red"]}), {"attributes": {"color": "red"}}),
     (lambda b: Describe(b), {"description": "A red chair."}),
     (lambda b: Answer(b, "What color is the chair?"), {"status": "answered", "answer": "red"}),
 ])
@@ -406,7 +406,7 @@ def test_paths_work_with_per_call_settings(tmp_path, image, path_type, configure
         input_type = tuple[path_type, str]
     elif kind == "attributes":
         backend, _ = backend_for({"attributes": {"color": "red"}})
-        task = Attributes(backend, {"material": ["wood"]} if configured else None)
+        task = Attribute(backend, {"material": ["wood"]} if configured else None)
         settings = {"color": ["red"]}
         input_type = tuple[path_type, dict[str, list[str]]]
     else:
@@ -442,7 +442,7 @@ def test_public_exports():
     import ml_pipes.vlm as vlm
 
     expected = {
-        "Classify", "ClassifyMultiLabel", "Detect", "Ground", "Attributes", "Describe", "Answer",
+        "Classify", "ClassifyMultiLabel", "Detect", "Ground", "Attribute", "Describe", "Answer",
         "PydanticAIBackend", "TransformersModel", "BoxInstance", "PointInstance", "ClassificationPrediction",
         "DetectionPrediction", "GroundingPrediction", "AttributesPrediction", "DescriptionPrediction", "AnswerPrediction",
         "ModelBackend", "ModelRequest", "ModelResponse", "PredictionSpec", "TaskOutput", "Usage",
@@ -856,7 +856,7 @@ def test_single_target_ground_returns_empty_collections_without_a_unique_match(i
 def test_attributes_require_exact_choices_and_support_arbitrary_names(image):
     values = {"window color": "blue", "model_config": "healthy"}
     backend, _ = backend_for({"attributes": values})
-    result = Attributes(backend, {
+    result = Attribute(backend, {
         "window color": ["blue", "red"],
         "model_config": {"healthy": "Undamaged", "damaged": "Visible damage"},
     }, context="Assess the window.")(image).result
@@ -871,7 +871,7 @@ def test_attributes_require_exact_choices_and_support_arbitrary_names(image):
 def test_attributes_reject_missing_extra_or_invalid_values(image, values):
     backend, _ = backend_for({"attributes": values})
     with pytest.raises(InvalidModelResponseError):
-        Attributes(backend, {
+        Attribute(backend, {
             "color": ["blue", "red"], "condition": ["healthy", "damaged"],
         })(image)
 
@@ -1058,7 +1058,7 @@ def test_dynamic_attributes_use_current_schema_with_fresh_backend_history(image,
         {"attributes": {"size": "large"}},
         output_mode=mode,
     )
-    task = Attributes(backend)
+    task = Attribute(backend)
     assert task((image, {"material": ["wood", "metal"]})).result.attributes == {"material": "wood"}
     assert task((image, {"size": ["small", "large"]})).result.attributes == {"size": "large"}
     assert [len(messages) for messages, _ in calls] == [1, 1]
@@ -1302,7 +1302,7 @@ def test_backend_preserves_pydantic_ai_price_estimates(image):
     (lambda b: Detect(b, ["window"]), {"detections": []}),
     (lambda b: Ground(b, "window"), {"boxes": []}),
     (lambda b: Ground(b, "window", geometry="point"), {"points": []}),
-    (lambda b: Attributes(b, {"color": ["red"]}), {"attributes": {"color": "red"}}),
+    (lambda b: Attribute(b, {"color": ["red"]}), {"attributes": {"color": "red"}}),
     (lambda b: Describe(b), {"description": "A red chair."}),
     (lambda b: Answer(b, "What color?"), {"status": "answered", "answer": "red"}),
 ])
@@ -1323,7 +1323,7 @@ def test_task_results_preserve_optional_backend_usage(image, task, payload, usag
     (lambda b: ClassifyMultiLabel(b, ["clean"]), {"labels": []}, ClassificationPrediction),
     (lambda b: Detect(b, ["window"]), {"detections": []}, DetectionPrediction),
     (lambda b: Ground(b, "window"), {"boxes": []}, GroundingPrediction),
-    (lambda b: Attributes(b, {"color": ["red"]}),
+    (lambda b: Attribute(b, {"color": ["red"]}),
      {"attributes": {"color": "red"}}, AttributesPrediction),
     (lambda b: Describe(b), {"description": "A red chair."}, DescriptionPrediction),
     (lambda b: Answer(b, "What color is the chair?"),
