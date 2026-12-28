@@ -1,18 +1,21 @@
 # Run the examples
 
-Use Python 3.11+ and run commands from the repository root; see the [project README](../README.md) for an introduction.
+Run the commands from the repository root with Python 3.11 or later.
 
 ## Setup
 
-Install the package:
+Create a virtual environment and install the package.
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
 python -m pip install -e .
 ```
 
 ## Task Configuration
 
-Copy [image_tasks.json](image_tasks.json) and edit the single-image task settings:
+Copy [image_tasks.json](image_tasks.json) to use with the sample image below.
+Edit the task settings when using your own image.
 
 ```bash
 cp examples/image_tasks.json /tmp/vlm-tasks.json
@@ -37,9 +40,14 @@ python -m pip install \
   'transformers>=4.57,<5' \
   'Pillow>=10'
 
+curl -fL \
+  https://s3.amazonaws.com/images.cocodataset.org/val2017/000000039769.jpg \
+  -o /tmp/vlm-example.jpg
+
 python -m examples.run_transformers \
-  --input /path/to/image.jpg \
+  --input /tmp/vlm-example.jpg \
   --config /tmp/vlm-tasks.json \
+  --tasks classify detect ground attributes describe answer \
   --output /tmp/vlm-transformers-results.json
 ```
 
@@ -65,8 +73,8 @@ python -m examples.run_bedrock \
 
 ## Task validation
 
-Install the validation extra for detection YAML support, plus your backend dependencies above;
-see the [validation guide](../docs/validation.md) for details.
+Install the validation extra for the built-in dataset loaders. Use the same
+environment as your model backend. [Validation guide](../docs/validation.md)
 
 ```bash
 python -m pip install -e '.[validation]'
@@ -103,7 +111,7 @@ Evaluate Answer on VQA v2 with questions supplied by the dataset:
 python -m examples.run_validation \
   --backend transformers \
   --task answer \
-  --max-samples 100 \
+  --max-samples 10 \
   --output /tmp/vlm-answer-validation.json
 ```
 
@@ -114,15 +122,16 @@ questions/annotations directory and `--images` with the COCO 2014 image director
 Use a configuration such as `{"answer": {"context": "Use visible evidence."}}`
 with `--config` to supply task context; dataset questions override any default.
 
-Start with `--max-samples 10` to check runtime, then try 100 samples.
+Increase `--max-samples` after the first run succeeds.
 
-Evaluate Describe on COCO Captions 2017 (requires Java on `PATH`):
+Evaluate Describe on COCO Captions 2017. Java must be on `PATH`. The first run
+downloads the 253 MB annotation archive even for a small sample.
 
 ```bash
 python -m examples.run_validation \
   --backend transformers \
   --task describe \
-  --max-samples 100 \
+  --max-samples 10 \
   --output /tmp/vlm-describe-validation.json
 ```
 

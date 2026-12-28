@@ -97,7 +97,7 @@ python -m pip install git+https://github.com/trained-by-humans/ml-pipes-vlm.git
 
 | Option | When to use it | Create a `backend` |
 |---|---|---|
-| Hugging Face Transformers | Run model weights locally. | [Setup guide](docs/huggingface-transformers.md#create-a-backend-in-python) |
+| Hugging Face Transformers | Run model weights locally. | [Setup guide](docs/huggingface-transformers.md#setup) |
 | vLLM | Connect to an existing model server. | [Setup guide](docs/model-backends.md#vllm) |
 | Amazon Bedrock | Use a vision model on AWS. | [Setup guide](docs/amazon-bedrock.md) |
 | Hosted models (PydanticAI) | Connect to a hosted vision model. | [Setup guide](docs/model-backends.md#hosted-models) |

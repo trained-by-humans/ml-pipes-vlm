@@ -24,8 +24,9 @@ authentication remain application concerns.
 
 ## Setup
 
-Use Python 3.11+ and install a PyTorch build suitable for your machine. From the
-repository root:
+Use Python 3.11 or later and a PyTorch build suitable for your machine.
+Create and activate a virtual environment, then run these commands from the
+repository root. [Example setup](../examples/README.md#setup)
 
 ```bash
 python -m pip install -e .
@@ -42,7 +43,8 @@ torchvision for its video processor, even when the task supplies only an image.
 Install a torchvision build compatible with your PyTorch build.
 
 Transformers downloads model and processor files as needed for remote checkpoints.
-For gated/private checkpoints, authenticate with the Hugging Face CLI or set
+The default Qwen3-VL-2B model downloads about 4.3 GB of weights on first use.
+For gated or private checkpoints, authenticate with the Hugging Face CLI or set
 `HF_TOKEN` in your environment.
 Inference runs in the local Python process. Memory requirements depend on
 checkpoint, dtype and image token count.
