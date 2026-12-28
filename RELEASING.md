@@ -1,8 +1,16 @@
 # Releasing ml-pipes-vlm
 
-The `ml-pipes-vlm` distribution uses the `ml_pipes.vlm` namespace and is
-versioned independently. Framework dependencies use `>=0.1.3,<0.2.0`;
-PydanticAI is pinned to the tested API version, `2.61.0`.
+`ml-pipes-vlm` is an independently versioned, opt-in community distribution
+maintained in the [`ml-pipes-vlm`](https://github.com/trained-by-humans/ml-pipes-vlm)
+repository. It uses the `ml_pipes.vlm` namespace and follows the
+[verified community package policy](https://github.com/trained-by-humans/ml-pipes/blob/main/docs/verified_community_packages.md).
+Framework dependencies use `>=0.1.3,<0.2.0`; PydanticAI is pinned to the tested
+API version, `2.61.0`.
+
+The staging and promotion contract is shared with
+[`ml-pipes-supervision`](https://github.com/trained-by-humans/ml-pipes-supervision/blob/main/RELEASING.md)
+and
+[`ml-pipes-ultralytics`](https://github.com/trained-by-humans/ml-pipes-ultralytics/blob/main/RELEASING.md).
 
 ## Prepare
 
@@ -11,13 +19,14 @@ instructions and affected tests together in a release preparation PR.
 
 CI tests Python 3.11 through 3.13, including the local Transformers adapter
 with fake weights. It runs the synthetic pipelines, builds wheel and source
-artifacts, checks their metadata and installs the wheel in a clean environment.
+artifacts, checks their contents and metadata, and installs the wheel in a clean
+environment.
 Require `Compat: Gate` and `Build and validate distribution` in branch rules.
 
 ## Stage on TestPyPI
 
 After merging, create and push an annotated `v<project.version>` tag, such as
-`v0.1.2rc1`. The `Stage` workflow:
+`v0.1.0`. The `Stage` workflow:
 
 1. Checks that the tag matches the package version and runs CI.
 2. Builds and validates the distributions and records SHA-256 checksums.
@@ -30,7 +39,7 @@ Configure the TestPyPI trusted publisher with:
 
 ```text
 Owner:       trained-by-humans
-Repository:  vlm-tasks
+Repository:  ml-pipes-vlm
 Workflow:    .github/workflows/stage-release.yml
 Environment: test-pypi
 ```
@@ -48,7 +57,7 @@ configure the PyPI trusted publisher with:
 
 ```text
 Owner:       trained-by-humans
-Repository:  vlm-tasks
+Repository:  ml-pipes-vlm
 Workflow:    .github/workflows/publish-release.yml
 Environment: pypi
 ```
@@ -60,7 +69,14 @@ before publishing.
 
 ## Distribution contents
 
-Wheels contain the `ml_pipes.vlm` package. Source distributions also include
-tests, examples and documentation. Experiment archives and research reports
-are available in the repository and excluded from distribution artifacts.
-CI discovers tests under `tests/`.
+Wheels contain only the `ml_pipes.vlm` package and distribution metadata.
+Source distributions contain the same library source, `pyproject.toml`,
+`README.md`, `LICENSE`, VCS ignore rules and generated package metadata. Both
+retain the public `ml_pipes.vlm.validation` API and its caption-scoring license
+notice.
+
+Benchmarks are applications built on the task APIs and remain in the
+repository, along with tests, examples, documentation and release tooling.
+They are excluded from both PyPI artifacts. CI still runs the full repository
+test suite, including benchmark tests. CI and staging check the actual archive
+contents with `python tests/check_distribution.py dist` before publication.

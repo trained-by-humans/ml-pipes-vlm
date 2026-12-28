@@ -134,9 +134,9 @@ location. An absent or ambiguous target yields an empty coordinate array in that
 Map each attribute name to its allowed values or value descriptions:
 
 ```python
-from ml_pipes.vlm import Attributes
+from ml_pipes.vlm import Attribute
 
-task = Attributes(backend, attributes={"material": ["wood", "metal"]})
+task = Attribute(backend, attributes={"material": ["wood", "metal"]})
 output = task("image.jpg")
 print(output.result.attributes)
 
@@ -148,8 +148,8 @@ A per-call mapping replaces the complete attribute definition for that request;
 it does not merge with the defaults. Stored choices and context stay unchanged,
 including after a failed call. Empty or invalid overrides raise `ValueError`.
 
-With `Attributes(backend)`, direct calls must supply `(image, attributes)`.
-[Validation](validation.md#attributes-ovad) can discover choices
+With `Attribute(backend)`, direct calls must supply `(image, attributes)`.
+[Validation](validation.md#attribute-ovad) can discover choices
 from the dataset instead.
 
 ## Descriptions and questions

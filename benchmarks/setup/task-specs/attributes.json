@@ -2,8 +2,8 @@
   "revision": 1,
   "order": 5,
   "dataset": "ovad",
-  "operator": "Attributes",
-  "title": "Attributes",
+  "operator": "Attribute",
+  "title": "Attribute",
   "metrics": [
     [
       "accuracy",

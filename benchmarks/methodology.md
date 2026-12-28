@@ -71,7 +71,7 @@ run, with repeated images possible within and across tasks.
 | Detect | COCO128, images; all 80 labels | `val` uses the same training images as `train` |
 | Ground, box | RefCOCOg UMD, referring expressions | val |
 | Ground, point | Same RefCOCOg expressions | val |
-| Attributes | OVAD, eligible object crops; all 22 categorical groups | `val` aliases benchmark |
+| Attribute | OVAD, eligible object crops; all 22 categorical groups | `val` aliases benchmark |
 | Answer | VQA v2, questions with all ten answer votes | val |
 | Describe | COCO Captions 2017, images with all reference captions | val |
 
@@ -569,8 +569,8 @@ and 4,096-token limit per request, while setting `retries` to `2`. All seven
 task variants are evaluated in a fresh run stored separately from the
 zero-retry baseline.
 
-See the [published overview table](https://github.com/Tenkei/vlm-tasks/blob/main/benchmarks/README.md)
-and the dedicated [Qwen3-VL-235B (2 retries) profile](https://github.com/Tenkei/vlm-tasks/blob/main/benchmarks/README.md#qwen3-vl-235b-2-retries)
+See the [published overview table](https://github.com/trained-by-humans/ml-pipes-vlm/blob/main/benchmarks/README.md)
+and the dedicated [Qwen3-VL-235B (2 retries) profile](https://github.com/trained-by-humans/ml-pipes-vlm/blob/main/benchmarks/README.md#qwen3-vl-235b-2-retries)
 for results.
 
 Use the environment, prepared datasets and AWS login from
@@ -952,7 +952,7 @@ hardware, dtype, kernels or dependency changes.
   expressions can use the same image.
 - **Classification:** CIFAR-10 images are only 32×32 pixels.
 - **Detection:** COCO128 contains training images.
-- **Attributes:** OVAD categorical scoring differs from official attribute mAP.
+- **Attribute:** OVAD categorical scoring differs from official attribute mAP.
 - **Grounding:** point containment does not measure box quality.
 - **Captioning:** scores depend on tokenization and selected-reference IDF scope.
 - **Comparisons:** compare models within the same task and dataset fingerprint,

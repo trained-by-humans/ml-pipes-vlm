@@ -22,7 +22,7 @@ from .types import (
     ModelBackend, ModelRequest, ModelResponse, PredictionSpec, TaskOutput,
 )
 
-__all__ = ["Classify", "ClassifyMultiLabel", "Detect", "Ground", "Attributes", "Describe", "Answer"]
+__all__ = ["Classify", "ClassifyMultiLabel", "Detect", "Ground", "Attribute", "Describe", "Answer"]
 
 LabelChoices: TypeAlias = Sequence[str] | Mapping[str, str]
 AttributeChoices: TypeAlias = Mapping[str, LabelChoices]
@@ -123,7 +123,7 @@ class _Task:
             Classify: (validation.load_caltech101, validation.ClassificationValidator),
             Detect: (validation.load_coco2017, validation.DetectionValidator),
             Ground: (validation.load_refcocog, validation.GroundingValidator),
-            Attributes: (validation.load_ovad, validation.AttributesValidator),
+            Attribute: (validation.load_ovad, validation.AttributesValidator),
             Answer: (validation.load_vqav2, validation.AnswerValidator),
             Describe: (validation.load_coco_captions2017, validation.DescribeValidator),
         }
@@ -145,7 +145,7 @@ class _Task:
             if default is None:
                 raise ValueError("Supply dataset=... with a loaded dataset for this task")
             options = {key: kwargs[key] for key in ("max_samples", "cache_dir") if key in kwargs}
-            if isinstance(self, Attributes) and self.attributes is not None:
+            if isinstance(self, Attribute) and self.attributes is not None:
                 options["groups"] = tuple(self.attributes)
             dataset = default[0](**options)
         runner = validator(task=self, dataset=dataset, **kwargs)
@@ -504,7 +504,7 @@ class Ground(_Task):
 
 
 @Operator
-class Attributes(_Task):
+class Attribute(_Task):
     """Predict categorical attributes supplied at construction or per call."""
 
     def __init__(
@@ -534,13 +534,13 @@ class Attributes(_Task):
         prediction_spec, instruction = self._spec, self._instruction
         if isinstance(image, tuple):
             if len(image) != 2:
-                raise ValueError("Attributes requires an image or an (image, attributes) tuple")
+                raise ValueError("Attribute requires an image or an (image, attributes) tuple")
             image, choices = image
             attributes = _attribute_choices(choices)
             prediction_spec = attributes_spec(attributes)
             instruction = _attributes_instruction(attributes)
         elif self.attributes is None:
-            raise ValueError("Attributes requires attribute choices at construction or when called")
+            raise ValueError("Attribute requires attribute choices at construction or when called")
         return self._run(image, self._result, instruction=instruction, prediction_spec=prediction_spec)
 
     @staticmethod

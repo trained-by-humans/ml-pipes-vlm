@@ -13,7 +13,7 @@ import numpy as np
 from ml_pipes.core import Pipeline
 from ml_pipes.vision import Decode, ImagePayload, LoadFile
 from ml_pipes.vlm import (
-    Answer, Attributes, Classify, ClassifyMultiLabel, Describe, Detect, Ground, ModelBackend,
+    Answer, Attribute, Classify, ClassifyMultiLabel, Describe, Detect, Ground, ModelBackend,
     PydanticAIBackend, TaskOutput,
 )
 
@@ -22,7 +22,7 @@ TASKS = {
     "multilabel": ClassifyMultiLabel,
     "detect": Detect,
     "ground": Ground,
-    "attributes": Attributes,
+    "attributes": Attribute,
     "describe": Describe,
     "answer": Answer,
 }

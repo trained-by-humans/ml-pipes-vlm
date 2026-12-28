@@ -239,7 +239,7 @@ def test_comparison_normalizes_usage_and_rates_by_evaluated_samples(tmp_path, sa
     ("detect", "Detect", None, {"match_iou": .7}),
     ("ground_box", "Ground", "box", {}),
     ("ground_point", "Ground", "point", {}),
-    ("attributes", "Attributes", None, {}),
+    ("attributes", "Attribute", None, {}),
     ("answer", "Answer", None, {}),
     ("describe", "Describe", None, {"tokenizer_version": "3.4.1"}),
 ])
@@ -409,7 +409,7 @@ def test_report_repeats_the_same_observations_in_model_and_task_views(tmp_path):
     assert page.count("<img ") == 18  # Nine overview thumbnails and nine detail charts.
     anchors = set(re.findall(r'<a id="([^"]+)"', page)) | {
         "kimi-k31", "qwen3-vl-2b", "classification", "detection", "grounding",
-        "box", "point", "attributes", "vqa", "captioning",
+        "box", "point", "attribute", "vqa", "captioning",
     }
     assert set(re.findall(r'href="#([^"]+)"', page)) <= anchors
     assert "[Kimi K3.1](#kimi-k31)" in page

@@ -9,7 +9,7 @@ from pydantic_ai.models.function import FunctionModel
 from ml_pipes.core import Pipeline
 from ml_pipes.vision import ImagePayload
 from ml_pipes.vlm import (
-    Answer, AnswerPrediction, Attributes, AttributesPrediction, ClassificationPrediction,
+    Answer, AnswerPrediction, Attribute, AttributesPrediction, ClassificationPrediction,
     Classify, ClassifyMultiLabel, Describe, DescriptionPrediction, Detect, DetectionPrediction, Ground,
     GroundingPrediction, PydanticAIBackend,
 )
@@ -42,7 +42,7 @@ def test_tasks_with_synthetic_responses() -> None:
         ClassifyMultiLabel(backend, ["scratched", "cracked", "stained"]),
         Detect(backend, ["window"]),
         Ground(backend, "the window"),
-        Attributes(backend, {
+        Attribute(backend, {
             "condition": ["healthy", "damaged"], "color": ["blue", "red"],
         }),
         Describe(backend),

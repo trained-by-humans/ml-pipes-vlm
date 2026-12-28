@@ -17,7 +17,7 @@ from benchmarks.src.evaluation import RecordingBackend, RecordingModel
 from ml_pipes.core import Pipeline
 from ml_pipes.vision import ImagePayload
 from ml_pipes.vlm import (
-    Answer, Attributes, Classify, ClassifyMultiLabel, Describe, Detect, Ground,
+    Answer, Attribute, Classify, ClassifyMultiLabel, Describe, Detect, Ground,
     InvalidModelResponseError, ModelExecutionError, PydanticAIBackend,
 )
 from ml_pipes.vlm import TransformersModel
@@ -114,7 +114,7 @@ def test_all_tasks_receive_schema_and_rgb_image_with_fresh_history(adapter, imag
     backend, processor = adapter([json.dumps(value) for value in outputs])
     tasks = [Classify(backend, ["clean", "dirty"]), ClassifyMultiLabel(backend, ["clean", "intact"]),
              Detect(backend, ["window"]), Ground(backend, "the window"),
-             Attributes(backend, {"state": ["clean", "dirty"]}),
+             Attribute(backend, {"state": ["clean", "dirty"]}),
              Describe(backend), Answer(backend, "What is the window's condition?")]
     results = []
     for task in tasks:

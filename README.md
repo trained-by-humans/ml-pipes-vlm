@@ -1,19 +1,24 @@
 <p align="center">
-  <img src="assets/tasks-grid.png" alt="VLM-TASKS: Classify, Detect, Ground, Attributes, Describe, and Answer" width="1200">
+  <img src="assets/tasks-grid.png" alt="VLM-TASKS: Classify, Detect, Ground, Attribute, Describe, and Answer" width="1200">
 </p>
 
 <p align="center">
+  <a href="https://pypi.org/project/ml-pipes-vlm/"><img src="https://img.shields.io/pypi/v/ml-pipes-vlm?style=flat-square&amp;logo=pypi&amp;logoColor=white&amp;label=PyPI&amp;color=C48800" alt="Latest PyPI release"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-2377C8?style=flat-square&amp;logo=python&amp;logoColor=white" alt="Python 3.11 or newer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-287C35?style=flat-square" alt="Apache 2.0 license"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/ml--pipes-%3E%3D0.1.3%2C%20%3C0.2.0-7E46B6?style=flat-square" alt="ml-pipes-core and ml-pipes-vision &gt;=0.1.3, &lt;0.2.0"></a>
 </p>
 
-VLM tasks is a thin interface that coerces **vision-language models
-(VLMs)** into producing structured results for tasks such as classification,
-detection, grounding and attribute prediction.
+VLM-Tasks is a tiny harness that brings **structured vision** to vision-language models (VLMs).
+Use it to classify images, detect objects, locate targets from descriptions, and predict attributes
+with validated results.
 
 **VLM tasks focuses on vision tasks.** For general LLM tasks such as chat,
 text generation and agent workflows, see other popular projects.
+
+> [!IMPORTANT]
+> VLM tasks is distributed as `ml-pipes-vlm` and imported as `ml_pipes.vlm`.
+> Tasks work as direct Python callables and as `ml-pipes` pipeline operators.
 
 ## What's new
 
@@ -43,8 +48,22 @@ target description, and add optional context. The framework handles prompting
 and enforces the task's output structure, returning a Python result you can use
 in your application.
 
-Built-in validation helps you measure prediction quality on labeled datasets
-and compare models on your own data.
+- **Meticulously tuned tasks.** Small changes to prompts and schemas can
+  substantially affect accuracy. We benchmarked each change to optimize
+  prediction quality and token usage across models.
+- **Task-specific rules.** Valid JSON can still contain unsupported values or
+  inconsistent fields. Each task checks its own rules before returning a result.
+- **Automatic correction and recovery.** When a model returns an invalid
+  response, you can let it review the validation feedback and try again.
+- **Multiple images in a single request.** Sharing a prompt across multiple
+  images can substantially reduce token usage per image. Many newer models
+  support multiple attachments in one request. Grouping images poorly can
+  reduce accuracy.
+- **Ease of integration.** Pass typed Python results to other steps and check
+  pipeline input and output types before running the model.
+- **Flexible configuration.** Reuse the same task across hosted and local
+  models. Set output token limits, choose a structured-output mode, and
+  adjust supported provider settings such as temperature or reasoning effort.
 
 | Task                 | What it does                                                                    |
 |----------------------|---------------------------------------------------------------------------------|
@@ -52,7 +71,7 @@ and compare models on your own data.
 | `ClassifyMultiLabel` | Choose all applicable labels, such as scratched and stained.                    |
 | `Detect`             | Find matching objects and return labeled bounding boxes.                        |
 | `Ground`             | Locate instances described by one expression, with a box or point per match. |
-| `Attributes`         | Predict named properties, such as material and condition, from allowed choices. |
+| `Attribute`          | Predict named properties, such as material and condition, from allowed choices. |
 | `Describe`           | Describe an image in natural language, with optional focus and detail.          |
 | `Answer`             | Answer a question about an image, or report that it cannot be answered.         |
 
@@ -63,17 +82,23 @@ For the broader roadmap, see the [task catalog](docs/design.md#task-catalog).
 
 ### Install
 
-Requires Python 3.11+. Install from a local checkout:
+Install `ml-pipes-vlm` from PyPI with Python 3.11 or later.
 
 ```bash
-python -m pip install -e .
+python -m pip install ml-pipes-vlm
+```
+
+For the development version, install directly from GitHub.
+
+```bash
+python -m pip install git+https://github.com/trained-by-humans/ml-pipes-vlm.git
 ```
 
 ### Connect your model
 
 | Option | When to use it | Create a `backend` |
 |---|---|---|
-| Hugging Face Transformers | Run model weights locally. | [Setup guide](docs/huggingface-transformers.md#create-a-backend-in-python) |
+| Hugging Face Transformers | Run model weights locally. | [Setup guide](docs/huggingface-transformers.md#setup) |
 | vLLM | Connect to an existing model server. | [Setup guide](docs/model-backends.md#vllm) |
 | Amazon Bedrock | Use a vision model on AWS. | [Setup guide](docs/amazon-bedrock.md) |
 | Hosted models (PydanticAI) | Connect to a hosted vision model. | [Setup guide](docs/model-backends.md#hosted-models) |
@@ -96,7 +121,7 @@ a chair's material and condition:
 ```python
 import ml_pipes.vlm as tasks
 
-task = tasks.Attributes(
+task = tasks.Attribute(
     backend,
     attributes={
         "material": ["wood", "metal", "plastic"],
@@ -116,19 +141,18 @@ See the [task table](#why-vlm-tasks) for the full list and the
 
 ## Use cases
 
-Use VLM tasks alongside models such as YOLO, DETR, SAM, and Florence to add
-structured decisions defined by your labels, attributes, and context:
+Use VLM tasks alongside computer vision models such as YOLO, DETR, SAM, and
+Florence to extend your application beyond a model's trained vocabulary.
+Define the labels, attributes, and criteria you need in natural language.
 
-- **Enrich traditional CV model outputs:** use a pretrained VLM's visual and
-  language knowledge to add information such as descriptions or attributes to
-  your detections.
-- **Extend beyond model vocabulary:** express targets, relationships, and
-  task criteria in natural language, and generate outputs or descriptions beyond
-  an existing CV model's trained vocabulary.
-- **Support novel classes and labels:** use VLMs' pretrained weights to work with
-  new classes or labels without additional training.
-- **Common VLM tasks:** leverage the structured output to
-  integrate VLMs into your applications or pipelines.
+- **Enrich existing predictions.** Add descriptions or attributes such as
+  material and condition to detected or segmented objects.
+- **Curate training and evaluation datasets.** Draft labels or captions for
+  training images and flag ambiguous examples or suspected labeling errors for
+  review when building an evaluation set.
+- **Monitor deployed CV models.** Ask a VLM to judge sampled predictions. For
+  example, does a detected object match its label? Track disagreements over
+  time to flag possible drift.
 
 ## Built-in validation
 
@@ -137,11 +161,11 @@ prediction. Use built-in validation to measure accuracy on a dataset that is
 downloaded and prepared automatically. For attributes, OVAD supplies the
 benchmark's attribute choices.
 
-**Example result:** a local `Attributes` run with `Qwen/Qwen3-VL-2B-Instruct` on
+**Example result:** a local `Attribute` run with `Qwen/Qwen3-VL-2B-Instruct` on
 the first 100 eligible OVAD objects (17 images), using Apple MPS and float16:
 
 ```python
-metrics = tasks.Attributes(backend).val(max_samples=100)
+metrics = tasks.Attribute(backend).val(max_samples=100)
 print(metrics.results_dict)
 # Attribute accuracy: 58.52% (450 / 769 decisions)
 # Mean attribute accuracy: 59.12%
@@ -157,7 +181,7 @@ See the [validation](docs/validation.md) guide for details.
 from ml_pipes.vlm.validation import load_ovad
 
 dataset = load_ovad("./annotations.json", "./images")
-metrics = tasks.Attributes(backend).val(dataset=dataset)
+metrics = tasks.Attribute(backend).val(dataset=dataset)
 ```
 
 See the [custom dataset guide](docs/validation.md#using-your-own-dataset) for

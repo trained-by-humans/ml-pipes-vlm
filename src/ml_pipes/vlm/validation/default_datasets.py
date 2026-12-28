@@ -632,7 +632,7 @@ def _indexed_records(data: dict, key: str) -> dict[int, dict]:
     return indexed
 
 
-# Attributes: OVAD
+# Attribute: OVAD
 
 OVAD_GROUPS = (
     "cleanliness", "clothes pattern", "color quantity", "cooked", "face expression",

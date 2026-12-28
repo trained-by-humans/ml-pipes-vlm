@@ -19,7 +19,7 @@ from ml_pipes.core import Pipeline
 from ml_pipes.validation import PipelineValidationError
 from ml_pipes.vision import ImagePayload
 from ml_pipes.vlm import (
-    Attributes, AttributesPrediction, InvalidModelResponseError, ModelExecutionError, ModelResponse, TaskOutput,
+    Attribute, AttributesPrediction, InvalidModelResponseError, ModelExecutionError, ModelResponse, TaskOutput,
 )
 from ml_pipes.vlm._images import ImageInput
 from ml_pipes.vlm.ops import AttributeChoices
@@ -191,7 +191,7 @@ def test_masked_scoring_fixed_schema_and_failures(tmp_path):
     )
     schema = attribute_schema(load_ovad(path, images))
     schema["cleanliness"]["clean"] = "Custom description"
-    task = Attributes(backend, schema, context="Describe the cropped object.")
+    task = Attribute(backend, schema, context="Describe the cropped object.")
     state = (deepcopy(task.attributes), task.context, task._spec, task._instruction)
     metrics = task.val(dataset=load_ovad(path, images), verbose=False)
     assert task.metrics is metrics and isinstance(metrics, AttributesMetrics)
@@ -219,7 +219,7 @@ def test_masked_scoring_fixed_schema_and_failures(tmp_path):
 def test_all_failed_runs_and_repeated_resets(tmp_path):
     path, images = write_local(tmp_path)
     backend = Backend({"attributes": {"cleanliness": "unsupported", "material": "wood"}})
-    task = Attributes(backend, attribute_schema(load_ovad(path, images)))
+    task = Attribute(backend, attribute_schema(load_ovad(path, images)))
     validator = AttributesValidator(task, dataset=load_ovad(path, images), verbose=False)
     first, second = validator(), validator()
     assert first is not second
@@ -238,7 +238,7 @@ def test_incompatible_task_schema_fails_before_inference(tmp_path, schema):
     path, images = write_local(tmp_path)
     backend = Backend()
     with pytest.raises(ValueError):
-        Attributes(backend, schema).val(dataset=load_ovad(path, images), verbose=False)
+        Attribute(backend, schema).val(dataset=load_ovad(path, images), verbose=False)
     assert not backend.calls
 
 
@@ -246,7 +246,7 @@ def test_class_map_rejected_and_custom_loader_never_accesses_labels(tmp_path):
     path, images = write_local(tmp_path)
     dataset = load_ovad(path, images, groups=("material",))
     backend = Backend({"attributes": {"material": "metal"}})
-    task = Attributes(backend)
+    task = Attribute(backend)
     with pytest.raises(TypeError, match="class_map"):
         task.val(dataset=dataset, class_map={"material": "material"})
     assert not backend.calls
@@ -326,7 +326,7 @@ def test_named_group_selection_cache_identity_and_validation(tmp_path, http):
     assert material[0]['sample_id'] == 3 and cleanliness[0]['sample_id'] == 70
     assert material.features['attributes']['material'].names == ['wood', 'metal']
     backend = Backend({'attributes': {'material': 'metal'}})
-    metrics = Attributes(backend, {'material': ['wood', 'metal']}).val(max_samples=1, cache_dir=tmp_path, verbose=False)
+    metrics = Attribute(backend, {'material': ['wood', 'metal']}).val(max_samples=1, cache_dir=tmp_path, verbose=False)
     assert metrics.accuracy == 1 and metrics.seen == 1
     assert metrics.dataset_counts['evaluated_objects'] == 1
     assert metrics.dataset_metadata['dataset_name'] == 'ovad'
@@ -340,7 +340,7 @@ def test_ovad_builder_direct_use_preserves_group_selection_and_cached_crops(tmp_
     assert dataset.info.dataset_name == "ovad" and dataset[0]["attributes"] == {"material": 1}
     assert dataset.features["attributes"]["material"].names == ["wood", "metal"]
     assert load_ovad(groups=("material",), max_samples=1, cache_dir=tmp_path)._fingerprint == dataset._fingerprint
-    assert Attributes(Backend({"attributes": {"material": "metal"}})).val(dataset=dataset, verbose=False).accuracy == 1
+    assert Attribute(Backend({"attributes": {"material": "metal"}})).val(dataset=dataset, verbose=False).accuracy == 1
 
 
 def test_hf_round_trip_preserves_crops_and_complete_group_vocabularies(tmp_path, http):
@@ -355,7 +355,7 @@ def test_hf_round_trip_preserves_crops_and_complete_group_vocabularies(tmp_path,
     assert restored.features["attributes"]["material"].names == ["wood", "metal"]
     assert restored[0]["attributes"] == {"material": 1}
     np.testing.assert_array_equal(restored[0]["image"], expected)
-    metrics = Attributes(Backend({"attributes": {"material": "metal"}})).val(dataset=restored, verbose=False)
+    metrics = Attribute(Backend({"attributes": {"material": "metal"}})).val(dataset=restored, verbose=False)
     assert metrics.accuracy == 1 and metrics.dataset_metadata["dataset_name"] == "ovad"
 
 
@@ -425,7 +425,7 @@ def test_call_attributes_override_defaults_without_mutation(configured):
         {"attributes": {"material": "wood"}},
     )
     defaults = {"material": {"wood": "Constructor description"}} if configured else None
-    task = Attributes(backend, defaults, context="Inspect the cropped subject.")
+    task = Attribute(backend, defaults, context="Inspect the cropped subject.")
     state = (deepcopy(task.attributes), task.context, task._spec, task._instruction)
     image = ImagePayload(np.zeros((20, 30, 3), np.uint8))
     override = {
@@ -456,7 +456,7 @@ def test_call_attributes_override_defaults_without_mutation(configured):
 @pytest.mark.parametrize("override", [None, {}, [], "material", {"": ["wood"]}, {"material": []}, {"material": "wood"}, {"material": ["wood", "wood"]}, {"material": {"wood": 1}}])
 def test_invalid_call_attributes_rejected_before_inference(override):
     backend = Backend()
-    task = Attributes(backend, {"material": ["wood"]})
+    task = Attribute(backend, {"material": ["wood"]})
     with pytest.raises(ValueError):
         task((ImagePayload(np.zeros((2, 2, 3), np.uint8)), override))
     assert not backend.calls
@@ -467,13 +467,13 @@ def test_invalid_call_attributes_rejected_before_inference(override):
 def test_attributes_rejects_malformed_call_tuples(length):
     backend = Backend()
     with pytest.raises(ValueError, match="tuple"):
-        Attributes(backend)(tuple(None for _ in range(length)))
+        Attribute(backend)(tuple(None for _ in range(length)))
     assert not backend.calls
 
 
 def test_call_specific_response_validation_and_failure_preserve_defaults():
     backend = Backend({"attributes": {"material": "wood"}})
-    task = Attributes(backend, {"material": ["wood"]})
+    task = Attribute(backend, {"material": ["wood"]})
     image = ImagePayload(np.zeros((2, 2, 3), np.uint8))
     original_spec, original_instruction = task._spec, task._instruction
     with pytest.raises(InvalidModelResponseError):
@@ -486,7 +486,7 @@ def test_call_specific_response_validation_and_failure_preserve_defaults():
 
 def test_dynamic_attributes_pipeline_composition():
     backend = Backend({"attributes": {"material": "wood"}})
-    task = Attributes(backend)
+    task = Attribute(backend)
 
     def supply_attributes(image: ImagePayload) -> tuple[ImagePayload, dict[str, list[str]]]:
         return image, {"material": ["wood"]}
@@ -506,13 +506,13 @@ def test_dynamic_attributes_pipeline_composition():
 def test_val_discovers_schema_and_keeps_fixed_call_overrides(tmp_path, http, source):
     inputs = []
 
-    class RecordingAttributes(Attributes):
+    class RecordingAttribute(Attribute):
         def __call__(self, value):
             inputs.append(value)
             return super().__call__(value)
 
     backend = Backend()
-    task = RecordingAttributes(backend, context="Describe this crop.")
+    task = RecordingAttribute(backend, context="Describe this crop.")
     if source == "named":
         settings = {"cache_dir": tmp_path}
     else:
@@ -545,7 +545,7 @@ def test_val_discovers_schema_and_keeps_fixed_call_overrides(tmp_path, http, sou
 @pytest.mark.parametrize("error", [ModelExecutionError("offline"), RuntimeError("programming error")])
 def test_discovered_validation_schema_is_not_stored_after_errors(tmp_path, error):
     path, images = write_local(tmp_path)
-    task = Attributes(Backend(error), context="Original context.")
+    task = Attribute(Backend(error), context="Original context.")
     if isinstance(error, ModelExecutionError):
         metrics = task.val(dataset=load_ovad(path, images), verbose=False)
         assert metrics.failure_rate == 1 and metrics.accuracy == 0

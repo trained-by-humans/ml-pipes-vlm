@@ -187,8 +187,8 @@ L 220.522401 451.158678
 " clip-path="url(#p359e92c300)" style="fill: none; stroke: #d3dbe4; stroke-width: 0.8; stroke-linecap: square"/>
      </g>
      <g id="text_5">
-      <!-- $\mathbf{Attributes}$ -->
-      <g style="fill: #243244" transform="translate(151.090598 472.533174)">
+      <!-- $\mathbf{Attribute}$ -->
+      <g style="fill: #243244" transform="translate(157.090598 472.533174)">
        <text>
         <tspan x="0" y="-0.40625" style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans'; fill: #243244">A</tspan>
         <tspan x="7.739258" y="-0.40625" style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans'; fill: #243244">t</tspan>
@@ -199,7 +199,6 @@ L 220.522401 451.158678
         <tspan x="32.817383" y="-0.40625" style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans'; fill: #243244">u</tspan>
         <tspan x="39.936523" y="-0.40625" style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans'; fill: #243244">t</tspan>
         <tspan x="44.716797" y="-0.40625" style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans'; fill: #243244">e</tspan>
-        <tspan x="51.499023" y="-0.40625" style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans'; fill: #243244">s</tspan>
        </text>
       </g>
       <text style="font-size: 10px; font-family: 'DejaVu Sans'; fill: #243244" transform="translate(165.484348 484.535127)">Acc 73.9</text>
